@@ -8,6 +8,7 @@ build on, in particular §2.1 (a 64-bit hash stream that was slower and was remo
 - [1. Hashing 64-bit words](#1-hashing-64-bit-words)
 - [2. SIMD sweep](#2-simd-sweep)
 - [3. System.HashCode](#3-systemhashcode)
+- [4. JIT lab](#4-jit-lab)
 
 **How the numbers are taken.** Nothing is timed on the development machine. Every number comes from Azure Batch nodes
 running BenchmarkDotNet in process:
@@ -31,11 +32,14 @@ compiled for `net11.0`: the package has no `net11.0` asset, so that is what a .N
 Whether the generated `GetHashCode` gets faster by consuming 64-bit words instead of 32-bit ones, by some route other
 than the xxHash64 stream that Future notes §2.1 already rejected. Code on branch `perf/hash64`.
 
-**Status, 25 December.** Probe stage: nothing is integrated yet. The probe is a scratch BenchmarkDotNet project
-(`E:\Temp\deq-probes\hash\probe1`), every variant beside the current stream in one process. `Gen` is the comparer the
-generator emits today; `X32` is the same stream written by hand. Times are nanoseconds per hash unless a row says
-otherwise. These numbers measure throughput: BenchmarkDotNet's calls are independent, so consecutive hashes overlap in
-the processor. Latency runs are queued (§1.9).
+**Status, 25 December.** The multiply-fold of §1.1 is integrated on `perf/hash64` (commit `61eae0c`, §1.15) with all
+tests passing; its end-to-end measurement on the downstream scenario suite is queued, so nothing here is yet a
+confirmed gain for generated code. The probes are scratch BenchmarkDotNet projects
+(`D:\repos\deep-equals\scratch\hash\probe1` and `probe2`, with their payload zips beside them and the downloaded
+results under `results\`), every variant beside the current stream in one process. `Gen` is the comparer the generator
+emitted before this work; `X32` is the same stream written by hand. Times are nanoseconds per hash unless a row says
+otherwise. The §1.1 tables measure throughput: BenchmarkDotNet's calls are independent, so consecutive hashes overlap
+in the processor; the latency tables follow them.
 
 ### 1.1 A multiply-fold stream over 64-bit words
 
@@ -266,7 +270,240 @@ lengths from 3 to 40, one string with the fields.
 **Outcome: unresolved, and it is a property of this benchmark shape rather than of the 64-bit stream.** The
 throughput figure for any object with two or more strings depends on this effect by more than the stream is worth
 either way, so string-holding objects are judged on the latency run and on the downstream scenario suite once a
-candidate is integrated.
+candidate is integrated. §1.13 narrows it to the two inlined string hashes themselves.
+
+### 1.11 The variants, exactly, and how to rerun them
+
+Every table in §1.1 to §1.10 comes from one probe project, `D:\repos\deep-equals\scratch\hash\probe1` (generated families in
+`Families.g.cs` from `gen.py`; leaf, entry and sequence benchmarks in `Extra.cs`; diagnostics in `Diag.cs` and
+`Diag2.cs`; quality in `Quality.cs`). It references the framework and the generator of branch `perf/hash64` as
+projects, so `Gen` is the real generated comparer. BenchmarkDotNet 0.15.8, in process, 8 warmup and 10 measured
+iterations of 150 ms (the first run used 4 warmups of 100 ms, which left the first benchmark of some classes at
+Tier0; those rows are not quoted). Payloads are the zipped build output, one per target framework:
+
+| Payload | Contents |
+|---|---|
+| `p2-net10.0.zip` | the §1.1 throughput tables on x64 (`--filter '*W_*'`), §1.2 to §1.5 (`'*LeafLong*' '*Leaf128*' '*AsBytes*' '*EntrySku*' '*EntryStr*' '*Seq*'`) |
+| `p1-net10.0.zip` | the §1.1 ARM64 table (same filters; shorter warmup, the N2 rows were stable to 0.02 ns) |
+| `p3-net10.0.zip` | latency (`'*WL_*'`), Customer diagnostics (`'*CustDiag*'`) |
+| `p4-net10.0.zip`, `p4-net8.0.zip`, `p4-net472.zip` | string diagnostics (`'*StrDiag*' '*StrLen*'`), §1.12 |
+| `p5-*.zip` (probe2) | the candidate of §1.15 beside the survivors, also run on .NET 11 |
+
+Command on the x64 nodes `dotnet Probe.dll --filter <globs>` (`.\Probe.exe` for `net472`), on ARM64 the same under
+bash. Quality: `dotnet Probe.dll --quality` locally.
+
+The mixing steps, with `S0`, `S1`, … 64-bit secrets drawn once per process from the operating system's generator:
+
+```csharp
+// The fold ("mum"): 64x64 -> 128, high half xor low half.
+static ulong Mum(ulong a, ulong b) { ulong hi = Math.BigMul(a, b, out ulong lo); return hi ^ lo; }       // "BigMul"
+static ulong MumX(ulong a, ulong b) => Bmi2.X64.MultiplyNoFlags(a, b) ^ (a * b);                          // "mulx"
+static ulong Aval(ulong h) { h ^= h >> 37; h *= 0x165667919E3779F9; h ^= h >> 32; return h; }            // XXH3's avalanche
+
+// "Sum", arity N (the main candidate): N words, one multiply per pair, all independent.
+ulong acc = S0 + N * 0x9E3779B185EBCA87;
+acc += Mum(w1 ^ S1, w2 ^ S2);
+acc += Mum(w3 ^ S3, w4 ^ S4);                  // ... one line per pair, each word with its own secret
+acc += Mum(wN ^ SN, S(N+1));                   // an odd last word times a secret
+return (int)Aval(acc);                         // the avalanche ends in h ^= h >> 32, so the low half holds both
+
+// Finalizer variants: none ("SumN": (int)(acc ^ (acc >> 32))), a second fold ("SumM": Mum(acc ^ S34, S35), halves
+// xored), and "SumP", which adds the multiplicands to the fold as XXH3's 9-to-16-byte routine does:
+//     x = w1 ^ S1; y = w2 ^ S2; acc += Mum(x, y) + RotateLeft(x, 32) + y;     so a zero multiplicand still counts.
+// "Chain2" (wyhash's shape, two accumulators): a0 = Mum(w1 ^ S1, w2 ^ a0); a1 = Mum(w3 ^ S6, w4 ^ a1); ...
+//     closed by Mum(a0 ^ S3, a1 ^ (S4 + N)), halves xored.
+// "xxHash64": the standard algorithm over the words (four lanes and merge rounds from four words up), seed S0,
+//     halves of the 64-bit result xored.
+
+// Packing: two 32-bit words a, b travel as (uint)a | (ulong)(uint)b << 32; an odd one is zero-extended.
+// 16-byte leaves (Guid, decimal) are two words read in place.
+```
+
+Measured against these in the same runs (.NET 10.0.16, Skylake-SP, all with the `BigMul` fold), and dropped:
+
+| Object | `Sum` + avalanche | `SumM` | `SumP` | `Chain2` | `SumN` |
+|---|---|---|---|---|---|
+| 12 `int`, throughput | 7.85 | 9.25 | 8.73 | 8.43 | 7.15 |
+| 12 `double`, throughput | 13.25 | 14.07 | 14.79 | 13.96 | 12.81 |
+| 16 `long`, throughput | 17.24 | 19.08 | 19.35 | 17.07 | 17.17 |
+| 12 `int`, latency | 8.91 | 11.26 | not run | 11.64 | not run |
+| 12 `double`, latency | 13.73 | 20.92 | not run | 18.18 | not run |
+| 16 `long`, latency | 18.25 | 23.07 | not run | 18.66 | not run |
+
+A fold as the finalizer (`SumM`) costs 6 to 18% in throughput and 25 to 50% in latency over the avalanche; the
+zero-multiplicand protection (`SumP`) costs about 11%; the chained form matches the sum in throughput and trails it in
+latency, because its multiplies wait on each other; no finalization (`SumN`) saves up to 9% and fails avalanche
+(§1.6).
+
+### 1.12 .NET 8 and .NET Framework 4.8
+
+.NET 8.0.34, Skylake-SP, throughput, one run (`p4-net8.0.zip`, `--filter '*W_*'`):
+
+| Object | `Gen` | `X32` | BigMul | mulx | mulx, inlined | xxHash64 |
+|---|---|---|---|---|---|---|
+| 2 `int` | 1.81 | 1.77 | 1.81 | 2.20 | 2.20 | 3.04 |
+| 3 `int` | 2.90 | 2.92 | 2.79 | 2.30 | 2.82 | 4.88 |
+| 2 `long` | 4.53 | 4.50 | 1.99 | 1.62 | 1.69 | 4.30 |
+| 12 `int` | 12.52 | 12.63 | 7.76 | 6.84 | 6.34 | 18.36 |
+| 24 `int` | 25.42 | 25.54 | 15.52 | 13.17 | 12.99 | 24.58 |
+| 12 `double` | 23.23 | 23.37 | 11.95 | 11.47 | 10.40 | 23.29 |
+| 16 `long` | 30.26 | 30.08 | 17.14 | 13.66 | 13.51 | 26.15 |
+| `Point3` | 12.83 | 9.19 | 4.88 | 5.23 | 4.64 | 7.62 |
+| 12 mixed | 71.80 | 72.64 | 60.41 | 57.92 | 58.73 | 69.59 |
+| 24 mixed | 141.5 | 146.0 | 115.1 | 111.5 | 107.2 | 125.3 |
+| `Money` | 26.10 | 28.41 | 22.16 | 21.79 | 21.67 | 26.55 |
+| Customer | 49.97 | 48.52 | 40.50 | 40.81 | 37.38 | 49.39 |
+
+The numeric rows match .NET 10 to within a few percent: the two JITs compile the fold to the same instructions
+(§1.14). **Customer gains 17 to 25% on .NET 8** where it lost 20% on .NET 10: .NET 8 does not put itself in the state
+§1.10 describes.
+
+.NET Framework 4.8 (4.8.4813, 64-bit RyuJIT), Broadwell, through the netstandard2.0 asset, one run (`p4-net472.zip`,
+`.\Probe.exe --filter '*W_*'`). There is no widening multiply: `exact` builds the 128-bit product from four 32x32
+multiplies with the carries; `wy32` is wyhash's 32-bit fold, the same four multiplies with two rotates and no carry
+chain (`hh ^ rotl(hl, 32) ^ rotl(lh, 32) ^ ll`):
+
+| Object | `Gen` | `X32` | exact | wy32 | wy32, inlined | xxHash64 |
+|---|---|---|---|---|---|---|
+| 2 `int` | 2.56 | 2.49 | 6.97 | 5.04 | 4.69 | 6.78 |
+| 3 `int` | 4.05 | 3.73 | 7.58 | 6.68 | 6.60 | 7.85 |
+| 2 `long` | 8.40 | 6.73 | 6.09 | 5.54 | 5.56 | 7.32 |
+| 12 `int` | 16.78 | 16.15 | 21.28 | 17.58 | 18.68 | 23.05 |
+| 24 `int` | 31.30 | 30.13 | 39.07 | 33.91 | 31.78 | 36.67 |
+| 12 `double` | 37.87 | 35.66 | 36.01 | 31.44 | 30.29 | 34.13 |
+| 16 `long` | 45.97 | 40.63 | 42.23 | 34.65 | 33.35 | 38.97 |
+| `Point3` | 16.44 | 15.85 | 17.84 | 11.18 | 11.18 | 12.61 |
+| 12 mixed | 113.7 | 110.9 | 97.8 | 87.5 | 86.1 | 94.4 |
+| 24 mixed | 224.5 | 221.7 | 188.8 | 174.7 | 168.9 | 172.2 |
+| `Money` | 43.19 | 49.45 | 46.51 | 59.80 | 43.53 | 44.02 |
+| Customer | 88.59 | 85.06 | 75.60 | 63.23 | 62.30 | 68.67 |
+
+**Outcome on .NET Framework: did not stick.** With four multiplies per fold the stream spends one multiply per
+32-bit word against xxHash32's two, which is not enough to pay for the wider operations: narrow fields lose (2 `int`:
+2 to 2.8 times slower, 12 `int`: 1.05 to 1.3), wide fields gain 15 to 30% only with the weaker `wy32` fold, and the
+exact product draws. The netstandard assets keep xxHash32. (xxHash64 does better here than on .NET, as Future notes
+§2.1 found; it still loses on narrow fields.) A 32-bit process is not measured.
+
+### 1.13 Two string hashes in one method: inlined they cost three times one, called they cost two
+
+**What.** The second diagnostic (`p4-net10.0.zip`, `--filter '*StrDiag*' '*StrLen*'`). `inlined` writes
+`DeepEqualsHashCode.Hash(s)`, which the .NET 10 JIT inlines down to the Marvin loop; `called` puts the same call
+behind a `[MethodImpl(NoInlining)]` helper. .NET 10.0.16, nanoseconds per call:
+
+| Two strings of n characters, `Combine(h(a), h(b))` | one string, Skylake-SP | two inlined | two called | one string, N2 | two inlined | two called |
+|---|---|---|---|---|---|---|
+| n = 3 | 9.07 | 20.95 | 17.39 | 4.58 | 13.59 | 9.28 |
+| n = 4 | 11.16 | 26.63 | 20.38 | 5.82 | 16.78 | 11.44 |
+| n = 8 | 14.32 | 38.43 | 27.21 | 7.78 | 24.77 | 15.43 |
+| n = 12 | 18.29 | 52.00 | 35.06 | 10.27 | 34.89 | 20.20 |
+| n = 16 | 22.62 | 65.28 | 43.73 | 13.02 | 46.39 | 25.26 |
+| n = 40 | 48.73 | 152.44 | 96.41 | 30.69 | 112.61 | 60.45 |
+
+| Customer's fields, .NET 10.0.16 | Skylake-SP | N2 |
+|---|---|---|
+| `X32`, current stream | 51.75 | 25.72 |
+| `Gen` | 49.96 | 27.21 |
+| 64-bit fold, string word last, strings inlined | 62.69 | 48.00 |
+| the same, fold inlined too | 62.59 | 47.86 |
+| the same, each string hash in its own pair | 62.26 | 47.19 |
+| **the same, strings called** | **46.39** | **28.99** |
+| one string and the other fields, 64-bit | 31.48 | 16.90 |
+| the two strings alone, `Combine`, inlined | 51.85 | 34.84 |
+| the two strings alone, `Combine`, called | 35.32 | 20.14 |
+| the two strings alone, xored (no stream), inlined | 46.10 | 30.32 |
+| the two strings alone, xored, called | 31.71 | 18.37 |
+| the same string twice, `Combine`, inlined | 51.56 | 34.45 |
+| one string alone, inlined | 14.45 | 8.39 |
+| one string alone, called | 14.41 | 8.36 |
+
+**What it shows.** One string costs the same inlined or called. Two cost 1.9 to 2.0 times one when called, on both
+processors and at every length, which is the two serial chains run one after the other. Inlined into one method they
+cost 2.3 to 3.1 times one on Skylake-SP and 2.9 to 3.7 on the N2, and the excess grows with the length: at 40
+characters it is 55 ns on Skylake-SP and 51 on the N2, more than a whole further string. The stream after the two
+hashes is not involved: xoring the two hashes shows it, and hashing the same string twice shows it.
+
+The disassembly taken inside the benchmark process (`DOTNET_JitDisasm`, same payload) shows the two inlined loops
+are instruction for instruction the loop of the standalone method, with different registers and no dependency between
+them: 27 instructions per eight bytes, one `dec`/`jne` at the bottom, the per-block chain `add, xor, rol, add, rol,
+xor, rol, add, rol`. Nothing in the code explains a slower chain; the cause is in how the processor runs two such
+loops back to back, and it is **not identified**. What is ruled out: code alignment (two architectures agree), the
+stream that follows, the string contents, a dependency between the loops, a branch on a hash value. Not ruled out,
+not measured: the predictor's handling of two short loops of equal trip count in one method (performance counters
+are not available on these nodes).
+
+**Consequences.**
+
+- The §1.1 throughput loss on Customer is this effect, not the stream: with the string hashes called, the 64-bit
+  Customer core is 10% faster than the current one on Skylake-SP (46.4 against 51.8) and 13% slower on the N2 (29.0
+  against 25.7), where the current core, which also inlines both loops, happens to avoid the slow state.
+- **It is in today's generated code**: `Combine(Hash(a), Hash(b))` over two inlined strings is exactly what a
+  two-string class emits. Keeping the string hash out of line (one attribute on `DeepEqualsHashCode.Hash(string)`)
+  would take a two-string hash from 52 to 35 ns on Skylake-SP and from 35 to 20 on the N2. Queued with the generated
+  comparer itself on two- and eight-string classes before anything is changed.
+- .NET 8 does not show it for Customer (§1.12).
+
+**Outcome: unresolved mechanism, real effect, candidate change queued.**
+
+### 1.14 JIT and runtime candidates
+
+Recorded for the owner; nothing has been filed, and none of these has been checked against the dotnet/runtime issue
+tracker yet.
+
+**A. `Math.BigMul(ulong, ulong, out ulong)` round-trips the low half through the stack on x64 before .NET 11.**
+Repro: `static ulong Fold(ulong a, ulong b) { ulong hi = Math.BigMul(a, b, out ulong lo); return hi ^ lo; }`. .NET
+8.0.34 and 10.0.16, Tier1, x64 with BMI2, one fold of three in a method:
+
+```asm
+lea      rcx, [rsp+0x10]
+mulx     rax, r10, rax          ; high half to rax, low half to r10
+mov      qword ptr [rcx], r10   ; low half stored through the address of the out local
+mov      rcx, qword ptr [rsp+0x10]   ; and reloaded
+xor      rax, rcx
+```
+
+plus a zeroed stack slot per call in the prolog. Expected, and what .NET 11.0.1 emits for the same IL:
+
+```asm
+mul      rdx:rax, rdx
+xor      rax, rdx
+```
+
+Cost, .NET 10.0.16 Skylake-SP, one `long` hashed with the result feeding the next: 4.79 ns through `BigMul`, 4.26
+through `Bmi2.X64.MultiplyNoFlags(a, b) ^ (a * b)` (`mulx` and a second `imul`, no memory), and 5 to 15% on the
+whole-object rows of §1.1. Status: **fixed in .NET 11** (seen in the 11.0.1 disassembly; the pull request is not
+looked up yet). ARM64 was never affected (`umulh` and `mul`). Workaround for a library that still serves .NET 8 and
+10: the `mulx` spelling behind `Bmi2.X64.IsSupported`, and `Math.BigMul` from .NET 11.
+
+**B. Two `string.GetHashCode()` calls inlined into one method run slower than two calls** (§1.13): 3.1 times one
+string against 2.0 at 40 characters on Skylake-SP, 3.7 against 2.0 on a Neoverse N2, .NET 10.0.16. Repro:
+`static int Two(string a, string b) => a.GetHashCode() ^ b.GetHashCode();` against the same through a
+`NoInlining` wrapper. The generated code is not at fault instruction by instruction, so this may be a hardware
+effect the inliner would have to know about rather than a codegen defect; confidence that it is real: high (two
+architectures, six lengths, two runs); confidence that it is a JIT matter: low until the mechanism is known. .NET 11
+not measured yet.
+
+**C. A `static readonly ulong` folded to an immediate costs more than loading it on ARM64.** 32 secrets folded
+into a 16-word hash method are 32 `movz`/`movk` sequences of up to four instructions; the same method loading them
+from static fields is 8.68 ns against 11.49 (N2, .NET 10.0.16, §1.1). On x64 the two are level. A heuristic that
+keeps a 64-bit constant needing four instructions in a literal pool or leaves it as a load would cover it. Not
+checked upstream.
+
+### 1.15 Integration on `perf/hash64` (in progress)
+
+Built from the results above, not yet measured end to end:
+
+- `DeepEqualsHashCode.Combine64(ulong v1 … v32)`, generated by `eng/Generate-HashCodeCombine.ps1`. In the assets
+  for .NET 5 and later it is the `Sum` stream of §1.11 with the avalanche; the fold is `mulx` and `imul` where BMI2
+  exists and the runtime is older than .NET 11, `Math.BigMul` otherwise; the secrets are ordinary static fields
+  (loaded, not folded in, for ARM64's sake), 34 of them, odd. In the netstandard assets the same overloads run
+  xxHash32 over the two halves of each word, so .NET Framework keeps today's stream and today's speed.
+- `Pack(int, int)` joins two 32-bit words; `DecimalBits` and `GuidBits` read the two words of a 16-byte leaf, a
+  decimal's first word as two 32-bit reads (§1.1, the `Money` latency row).
+- The emitter types each word of a member, product or entry stream as 32 or 64 bits and writes one `Combine64` call:
+  a `long`, `double` or `DateTime` is one word read where it stands (no local), a `Guid` or decimal two, and 32-bit
+  words pair up. One path for every asset. A small struct's comparer (§1.8) now puts 64-bit members in its stream
+  directly. `Hash(long)`, `Hash(Guid)`, `Hash(decimal)` and the rest are one `Combine64`.
+- Unchanged: `Combine(int…)`, `HashSpan` and `Streaming` (the ordered stream, §1.4), strings, bit blocks.
 
 ## 2. SIMD sweep
 
@@ -276,7 +513,12 @@ and ARM64, including the xxHash32 stream in `DeepEqualsHashCode`. Code on branch
 All numbers below are .NET 10.0.16 unless a row says otherwise, from a scratch probe (BenchmarkDotNet in process, 4
 warmups and 8 iterations of 150 ms, variants side by side in one run). "Skylake" is the Xeon Platinum 8171M, "Broadwell"
 the Xeon E5-2673 v4, "N2" the Neoverse N2. Sequence rows include about 8 ns of harness call per operation, the same for
-every variant in a row. The probe and its payload zips are in `E:\Temp\deq-probes\simd`.
+every variant in a row. The probe and its payload zips are in `E:\Temp\deq-probes\simd` (`Probe\` is the project,
+`payloads\probeN-<tfm>.zip` its builds); a table is reproduced with `dotnet Probe.dll --filter '*<class>*'`, the class
+named under each table, on the same node type.
+
+**Integrated on `perf/simd` so far** (commit `7cb9bed`, all tests passing on every target): 2.2, the pre-check of
+2.4, 2.5, 2.6 and the reference-type stream of 2.8. Everything else is probe-only.
 
 ### 2.1 Where vectors are already reached, and where they are not
 
@@ -303,12 +545,27 @@ hash of one, nanoseconds:
 
 | Shape | Skylake: loop → block | Broadwell | N2 |
 |---|---|---|---|
-| `Vector3[]` x100 equals | 165 → 55 | 176 → 64 | pending |
-| `Vector3[]` x1000 equals | 1,540 → 545 | 1,672 → 889 | pending |
-| `Matrix4x4[]` x100 equals | 764 → 312 | 849 → 478 | pending |
-| `Matrix4x4[]` x1000 equals | 8,041 → 5,667 | 8,690 → 4,593 | pending |
-| `Vector3[]` x100 hash | 615 → 80 | 724 → 106 | pending |
-| `Matrix4x4[]` x100 hash | 2,199 → 344 | 2,499 → 440 | pending |
+| `Vector3[]` x4 equals | 12.7 → 6.3 | 13.8 → 6.9 | 7.3 → 4.7 |
+| `Vector3[]` x16 equals | 29.3 → 9.5 | 33.5 → 10.3 | 19.4 → 9.7 |
+| `Vector3[]` x100 equals | 165 → 55 | 176 → 64 | 104 → 45 |
+| `Vector3[]` x1000 equals | 1,540 → 545 | 1,672 → 889 | 1,015 → 441 |
+| `Matrix4x4[]` x4 equals | 35.4 → 12.8 | 37.3 → 13.1 | 17.8 → 11.8 |
+| `Matrix4x4[]` x16 equals | 122 → 37 | 135 → 48 | 63 → 39 |
+| `Matrix4x4[]` x100 equals | 764 → 312 | 849 → 478 | 429 → 235 |
+| `Matrix4x4[]` x1000 equals | 8,041 → 5,667 | 8,690 → 4,593 | 4,355 → 2,490 |
+| `Vector3[]` x4 hash | 35.1 → 13.8 | 41.4 → 17.4 | 21.2 → 10.6 |
+| `Vector3[]` x100 hash | 615 → 80 | 724 → 106 | 358 → 114 |
+| `Vector3[]` x1000 hash | 6,009 → 603 | 7,403 → 775 | 3,514 → 974 |
+| `Matrix4x4[]` x100 hash | 2,199 → 344 | 2,499 → 440 | 1,082 → 528 |
+| `Matrix4x4[]` x1000 hash | 21,712 → 3,132 | 25,324 → 4,304 | 10,779 → 5,233 |
+
+"Loop" is the emitted component chain per element (`FloatBits(x[i].X) == FloatBits(y[i].X) && ...`, three compares for
+a `Vector3`, sixteen for a `Matrix4x4`) and, for the hash, `HashSpan` with one `Combine` of the component words per
+element; "block" is `BlockEquals` and `HashBlock`. Probe class `AggSeq`, payload `probe2`. Two 64,000-byte arrays do
+not fit the first-level cache, which is why `Matrix4x4[]` x1000 gains least. Integrated: the model classifies a float
+aggregate whose declared width equals its components as a bit block with a size check
+(`Vector3_IsBitBlock = HasSize<Vector3>(12)`), a struct holding one inherits it, and every container shape follows
+because the emitter already routes bit blocks uniformly.
 
 ### 2.3 Single values compared as bytes: stuck only for the widest, in place
 
@@ -316,20 +573,48 @@ One byte compare of a value's storage against the component chain, read in place
 (`/P`), nanoseconds per compare including about 1.5 ns of loop. "Seq" is `SequenceEqual` over a constant length, which
 the .NET 8+ JIT unrolls into vector loads; "Vec" is an explicit `Vector128/256` compare.
 
-| Value | Skylake: chain / Seq / Vec | N2: chain / Seq / Vec |
-|---|---|---|
-| `Matrix4x4`, in place | 8.50 / 3.50 / 2.22 | 4.84 / 3.09 / 2.24 |
-| `Matrix4x4`, getter | 12.43 / 4.75 / 4.71 | 9.44 / 4.64 / 4.40 |
-| 8 doubles, in place | 4.81 / 3.56 / 2.29 | 3.02 / 3.09 / 2.23 |
-| `Vector4`, in place | 2.83 / 2.38 / 2.77 | 1.70 / 1.30 / 1.13 |
-| `Vector3`, getter | 2.61 / 7.84 / 3.01 | 2.44 / 5.46 / 1.93 |
-| 3 doubles, getter | 2.29 / 9.54 / 10.05 | 1.77 / 2.52 / 2.31 |
-| `decimal`, in place | 1.75 / 2.34 / 2.83 | 1.12 / 1.30 / 1.13 |
-| `Guid`, in place | 1.48 / 2.34 / 2.76 | 1.02 / 1.31 / 1.13 |
+| Value | Skylake: chain / Seq / Vec | Broadwell | N2 | Skylake, .NET 8 |
+|---|---|---|---|---|
+| `Matrix4x4` (64 bytes), in place | 8.50 / 3.50 / 2.22 | 10.12 / 3.47 / 3.42 | 4.84 / 3.09 / 2.24 | 9.03 / 2.07 / 2.57 |
+| `Matrix4x4`, getter | 12.43 / 4.75 / 4.71 | 16.93 / 4.63 / 4.50 | 9.44 / 4.64 / 4.40 | 12.88 / 12.36 / 4.21 |
+| 8 doubles (64 bytes), in place | 4.81 / 3.56 / 2.29 | 6.19 / 3.47 / 3.46 | 3.02 / 3.09 / 2.23 | |
+| 8 doubles, getter | 6.83 / 4.88 / 4.78 | 7.00 / 4.69 / 4.83 | 4.72 / 4.56 / 4.29 | |
+| 3 doubles (24 bytes), in place | 2.26 / 3.49 / 2.17 | 2.76 / 3.28 / 3.00 | 1.43 / 1.95 / 1.38 | 2.93 / 2.48 / 2.48 |
+| 3 doubles, getter | 2.29 / 9.54 / 10.05 | 2.68 / 10.21 / 11.50 | 1.77 / 2.52 / 2.31 | 2.96 / 10.91 / 10.93 |
+| `Vector4` (16 bytes), in place | 2.83 / 2.38 / 2.77 | 3.48 / 2.21 / 2.39 | 1.70 / 1.30 / 1.13 | |
+| `Vector4`, getter | 3.16 / 2.03 / 1.99 | 3.67 / 2.11 / 2.59 | 2.47 / 1.30 / 1.28 | |
+| `Vector3` (12 bytes), in place | 2.37 / 2.80 / 1.99 | 2.72 / 2.83 / 2.40 | 1.45 / 1.57 / 1.24 | |
+| `Vector3`, getter | 2.61 / 7.84 / 3.01 | 3.21 / 10.04 / 3.60 | 2.44 / 5.46 / 1.93 | 2.93 / 8.52 / 3.12 |
+| `decimal`, in place | 1.75 / 2.34 / 2.83 | 2.36 / 2.47 / 2.58 | 1.12 / 1.30 / 1.13 | |
+| `decimal`, getter | 2.63 / 2.83 / 2.06 | 3.17 / 2.27 / 2.55 | 1.59 / 1.30 / 1.30 | |
+| `Guid` (`==`), in place | 1.48 / 2.34 / 2.76 | 2.01 / 2.41 / 2.40 | 1.02 / 1.31 / 1.13 | 1.63 / 1.85 / 1.87 |
 
-A 64-byte value gains two to four times on both architectures. Up to 16 bytes nothing is resolved. Through a getter a
-byte compare can lose badly: the JIT copies a small struct field by field and a wider load from the copy does not
-forward (3 doubles: 2.3 → 10 ns on Skylake), the stall of Future notes §2.2. Not yet integrated.
+Probe class `ValueEq`, payload `probe1`. "Vec" by size: 12 bytes as one 64-bit and one 32-bit compare, 16 as one
+`Vector128`, 24 as two overlapping `Vector128`, 64 as two `Vector256` where accelerated and four `Vector128` otherwise.
+
+A 64-byte aggregate of floats gains 1.6 to 4.4 times in place on every processor and runtime measured, and 2 to 3.7
+times through a getter except with `SequenceEqual` on .NET 8, which gains nothing there. Sixteen bytes gain a little;
+below that nothing is resolved, and `Guid`'s own `==` is already the best form. The cost follows the component count
+for the chain and the byte count for the compare, so a struct of eight doubles gains less than sixteen floats.
+
+Through a getter a byte compare can lose four times over. The reason is in the code the JIT makes for
+`SequenceEqual` over 24 bytes of a value returned by an inlined getter, the same on .NET 10 and .NET 11 (x64):
+
+```
+vmovdqu  xmm0, xmmword ptr [r9+0x20]      ; copy the struct out of the object: 16 bytes,
+vmovdqu  xmmword ptr [rsp+0x40], xmm0
+mov      r11, qword ptr [r9+0x30]         ; then 8 bytes
+mov      qword ptr [rsp+0x50], r11
+...                                       ; the same for the other operand
+vmovups  xmm0, xmmword ptr [rsp+0x40]     ; bytes 0..15: forwarded from the first store
+vmovups  xmm1, xmmword ptr [rsp+0x48]     ; bytes 8..23: spans both stores, cannot be forwarded
+```
+
+The second load waits for both stores to reach the cache: a store-forwarding stall per operand, about 7 ns here, the
+mechanism of Future notes §2.2. The copy itself is not needed, since nothing writes between the read and the compare.
+A 64-byte value is copied and compared in the same 32-byte pieces, so it forwards. Hence the rule a byte compare of a
+single value would have to follow: only where both operands are read in place. Not integrated: the gain is confined
+to `Matrix4x4` and other 64-byte aggregates, and each use site would need the size flag and the chain as its fallback.
 
 ### 2.4 Sequences with padding or a nullable flag: a byte pre-check stuck; a vectorized prefix scan and a masked compare did not
 
@@ -346,6 +631,19 @@ so one memory compare can answer for two equal spans and the element loop decide
 It wins everywhere for a nullable, whose rule branches. For a struct with a cheap rule it wins on x64 and loses 19% on
 N2, where the NEON compare takes 16 bytes a step and the scalar loop is as fast; the framework helper therefore skips
 the pre-check for such elements unless the runtime compares 32 bytes a step. A failed pre-check costs about 3%.
+The same on older runtimes, Broadwell .NET 6: `int?` 217 → 37, the padded struct 223 → 92; Skylake .NET Framework
+4.8: 446 → 71 and 304 → 114, though the netstandard2.0 asset does not get the helper, since `System.Memory` cannot make
+a span of bytes over a nullable. Other lengths, Skylake .NET 10: `int?` x4 14.7 → 8.4, x16 49 → 14, x1000 2,752 → 491;
+the struct x4 12.4 → 10.4, x16 32 → 17, x1000 1,630 → 731. Probe class `PaddedSeq`, payload `probe1`.
+
+Integrated as `DeepEqualsCollections.SameBytes(xs, ys, cheapRule)` ahead of the element loop of a span core. The model
+marks a type `BytesImplyEqual` when it is an unmanaged leaf with a built-in rule, a nullable of one, or a struct of
+them; a custom comparer, a `[SimpleType]` or any type whose own `Equals` decides never qualifies, because an `Equals`
+that compares a double with `==` is false for a NaN against itself. The helper is unconstrained, since
+`MemoryMarshal.AsBytes` refuses a nullable, refuses a type holding a reference at run time, and compares in chunks so
+that a span above 2 GB of bytes does not overflow. On an asset without block helpers the same call gives a bit-block
+span (`double[]`, `Guid[]`) its memory compare for the first time.
+
 `CommonPrefixLength` to skip the equal prefix lost to the plain pre-check everywhere (N2, `int?` x100: 84 against 44)
 and was dropped. A masked vector compare of `DateTimeOffset` (16 bytes, 10 of them value) ran at 89 ns per 100 on
 Skylake against 260 for the loop, but depends on the type's private layout; the padding of a `DateTimeOffset[]` filled
@@ -356,13 +654,19 @@ by ordinary code differed between runs, so the pre-check is unreliable for it to
 The generator compares `Ticks` and `Offset`. `Ticks` is the clock time, which the runtime computes and validates from
 the stored UTC instant on every read. `UtcTicks` and `Offset` identify the same value and are plain reads.
 
-| `DateTimeOffset[]` equals | Skylake: `Ticks` → `UtcTicks` | Broadwell |
-|---|---|---|
-| x1 | 9.0 → 5.8 | 7.6 → 6.1 |
-| x100 | 377 → 123 | 243 → 137 |
-| x1000 | 3,635 → 1,110 | 2,278 → 1,468 |
+| `DateTimeOffset[]` equals | Skylake: `Ticks`+`Offset` / `UtcTicks`+`Offset` / `UtcTicks`+`TotalOffsetMinutes` | Broadwell | N2 |
+|---|---|---|---|
+| x1 | 9.0 / 5.8 / 5.8 | 7.6 / 6.1 / 6.2 | 4.3 / 4.1 / 3.8 |
+| x16 | 65 / 21 / 19 | 47 / 23 / 21 | 19.8 / 20.0 / 14.3 |
+| x100 | 377 / 123 / 118 | 243 / 137 / 131 | 108 / 110 / 74 |
+| x1000 | 3,635 / 1,110 / 1,090 | 2,278 / 1,468 / 1,436 | 1,069 / 1,075 / 718 |
 
-The hash gains 11 to 14% from the same change (x100: 1,195 → 1,065 on Skylake). N2 pending. Not yet integrated.
+On x64 the gain is `UtcTicks`; on N2 it is the offset, read as the whole minutes it is stored in (.NET 8 and later)
+instead of built into a `TimeSpan`. The hash of 100 values with `UtcTicks` in place of `Ticks`: 1,195 → 1,065 on
+Skylake, 1,445 → 1,267 on Broadwell, 546 → 521 on N2. On .NET Framework 4.8 the old rule costs 36 ns an element
+(3,617 ns per 100 on Skylake); the new one was not measured there. Probe class `DtoRule`, payload `probe2`.
+Integrated: `UtcTicks` and `TotalOffsetMinutes` where the target has it, `UtcTicks` and `Offset` elsewhere, for
+equality and for the hash words.
 
 ### 2.6 Lists that have no span: one `CopyTo` instead of an indexer walk: stuck
 
@@ -378,6 +682,15 @@ nanoseconds:
 | equals x16 | 77 → 182 | 66 → 217 | 41 → 128 |
 | equals x100 | 429 → 228 | 354 → 249 | 208 → 181 |
 | equals x1000 | 4,059 → 925 | 3,366 → 1,122 | 2,038 → 770 |
+
+On runtimes without vector XxHash3 the copy still wins, by less: Broadwell .NET 6 hash x100 1,064 → 450 and x1000
+9,273 → 3,225, equals x1000 12,343 → 1,135; Skylake .NET Framework 4.8 hash x1000 8,828 → 3,016, equals x1000
+12,091 → 838. A `List<double>` on .NET Framework has no span either (`CollectionsMarshal` is .NET 5), and gains the
+same way: hash x1000 7,299 → 3,009. Probe class `ListCopy`, payload `probe1`.
+
+Integrated: `HashReadOnlyList` and `HashEnumerable` copy any `ICollection<T>` through `CopyTo`, and the list-interface
+equality core calls `DeepEqualsBlocks.TryCopyEquals` from `CopyEqualsMinimumCount` (128) elements. Not done: the
+`List<T>` core on a target without `CollectionsMarshal`, which still loops (Framework, x1000: 2,838 ns against 838).
 
 The hash takes the copy at every length. Equality rents two buffers, so it takes the copy only from 128 elements.
 A list that implements `IReadOnlyList<T>` alone (the downstream `ReadOnlyListView`) has no bulk way in and stays as it
@@ -409,9 +722,11 @@ the vector:
 
 | Input | Skylake: scalar / vector | Broadwell | N2 |
 |---|---|---|---|
-| 16 words (`Matrix4x4` in place), independent hashes | 17.1 / 18.5 | pending | 9.1 / 17.4 |
-| the same, each hash feeding the next | 25.5 / 41.5 | pending | 13.0 / 23.8 |
-| 4 words (`Guid`), independent | 7.1 / 8.4 | pending | 4.0 / 6.8 |
+| 16 words (`Matrix4x4` in place), independent hashes | 17.1 / 18.5 | 18.5 / 24.8 | 9.1 / 17.4 |
+| the same, each hash feeding the next | 25.5 / 41.5 | 28.5 / 46.2 | 13.0 / 23.8 |
+| 6 words (three doubles), independent | 9.8 / 11.3 | 10.9 / 13.8 | 5.6 / 6.6 |
+| 4 words (`Guid`), independent | 7.1 / 8.4 | 8.2 / 10.6 | 4.0 / 6.8 |
+| 4 words, each hash feeding the next | 15.6 / 23.4 | 18.1 / 26.5 | 8.7 / 13.0 |
 | 1,024 bytes as one stream | 242 / 336 | 272 / 379 | 113 / 229 |
 | 8,192 bytes as one stream | 1,874 / 2,728 | 1,855 / 3,115 | 891 / 1,815 |
 
@@ -430,11 +745,110 @@ x64, a loss on ARM64, and XxHash3 does the same block in 70, 93 and 94. Not prop
 every reference type, so each element hash is an indirect call through a runtime lookup. `string[]` x100 on Skylake:
 1,559 ns through `HashSpan`, 1,286 for the same loop written for strings, 1,219 through the `Streaming` struct in a
 plain loop, 1,191 for the string hashes alone; on Broadwell 1,932, 1,443, 1,387 and 1,259. About 3 ns an element, 20 to
-25% of the hash of a list of strings or objects. Value-type elements are not affected. Not yet integrated.
+25% of the hash of a list of strings or objects; on N2 982, 705, 694 and 669, 29%. Value-type elements are not
+affected. The disassembly of `HashStream<__Canon, PlainOps<__Canon, StrOps>>` shows one `call [reg]` per element
+behind `CORINFO_HELP_RUNTIMEHANDLE_METHOD`, where the `double` instantiation has no call at all. Probe class
+`HashSpanStr2`, payload `probe2`.
 
-Still running: the finalizer and the per-entry `Combine` of unordered collections across several entries at once
-(the one place a vector multiply's throughput, not its latency, counts), `Combine` at arities 5 to 7, 12 and 24, the
-rotate as `vprold` and as shift-and-insert, and a buffered vector `Streaming`.
+*Revised after the .NET 11 runs.* On .NET 11.0.1 the same build gives the opposite order, `string[]` x100:
+
+| Form | Skylake .NET 10 | Skylake .NET 11 | N2 .NET 10 | N2 .NET 11 |
+|---|---|---|---|---|
+| generic `HashSpan` | 1,559 | 1,250 | 982 | 733 |
+| the loop written for strings | 1,286 | 1,229 | 705 | 727 |
+| `Streaming` in a plain loop | 1,219 | 1,552 | 694 | 774 |
+| the string hashes alone | 1,191 | 1,125 | 669 | 673 |
+
+.NET 11 no longer pays for the indirect element hash (compiled without tiering the shared method still holds the
+lookup and the indirect call, so the gain comes with tiering and its profile), and the `Streaming` loop is slower
+there than on .NET 10 by 11 to 27%, which is not explained: its fully optimized code is the same size with the same
+calls on both runtimes. One .NET 11 run per processor so far. On .NET 8 the generic form is 7 to 9% above a
+non-generic loop (Skylake 1,384 against 1,288, N2 903 against 831); the `Streaming` form was not measured there.
+Integrated accordingly (commit `1de5a19`): a span of reference-type elements is hashed by a `Streaming` loop in the
+generated core only when the target's core library is version 10, and through `HashSpan` on every other target; both
+return the same value.
+
+**`Combine` at every arity, words gathered from fields** (`Vector128.Create(o.F0, o.F1, o.F2, o.F3)` per round, then
+the scalar tail), independent hashes / each feeding the next, nanoseconds. Probe classes `CombineWide` and
+`CombineArity`, payloads `probe1` and `probe3`.
+
+| Arity | Skylake: scalar | Skylake: vector | Broadwell: scalar | Broadwell: vector | N2: scalar | N2: vector |
+|---|---|---|---|---|---|---|
+| 4 | 5.8 / 17.3 | 9.4 / 24.6 | 6.9 / 19.1 | 12.3 / 26.4 | 4.0 / 9.5 | 6.9 / 16.5 |
+| 5 | 6.9 / 19.4 | 11.1 / 27.3 | | | 4.5 / 10.9 | 7.2 / 18.1 |
+| 6 | 7.9 / 21.1 | 12.3 / 29.1 | | | 4.8 / 11.7 | 7.4 / 19.4 |
+| 7 | 9.0 / 23.7 | 13.7 / 30.9 | | | 5.2 / 12.9 | 7.9 / 20.6 |
+| 8 | 8.6 / 22.1 | 13.1 / 30.5 | 10.8 / 23.6 | 15.0 / 33.3 | 5.1 / 10.8 | 11.5 / 21.2 |
+| 12 | 13.2 / 28.5 | 16.4 / 35.9 | | | 6.3 / 13.6 | 15.8 / 25.2 |
+| 16 | 17.0 / 28.4 | 18.3 / 41.0 | 19.5 / 32.7 | 22.9 / 44.9 | 8.0 / 14.4 | 19.7 / 29.4 |
+| 24 | 24.2 / 36.7 | 25.4 / 52.4 | | | 11.4 / 17.4 | 28.3 / 38.8 |
+| 32 | 31.4 / 44.4 | 34.1 / 60.2 | 36.2 / 52.5 | 42.4 / 68.8 | 14.4 / 21.2 | 36.7 / 47.2 |
+
+Arities 1 to 3 have no lane round: only the serial tail and the finalizer, nothing to place in lanes. The vector form
+loses at every arity on every processor, in both regimes. Did not stick.
+
+**The rotate.** The JIT turns `(v << 13) | (v >>> 19)` into two shifts and an `or` (`vpslld`, `vpsrld`, `vpor` on
+x64). Written as `Avx512F.VL.RotateLeft` (`vprold`) on Skylake and as shift-right then `AdvSimd.ShiftLeftAndInsert`
+on N2, the stream of 2.8 gets 9 to 12% faster and still loses: 8,192 bytes in 2,278 ns against 2,604 for the shift-or
+form and 1,816 scalar on Skylake; 1,664 against 1,815 and 891 on N2. Probe class `LaneRotate`, payload `probe3`.
+
+**`Streaming` with a vector round.** A struct that keeps its queue in a `Vector128<uint>` (`WithElement` per `Add`)
+and runs one vector round every fourth element, same values: 859 ns per 100 elements against 275 for the scalar
+struct on Skylake, 500 against 98 on N2. Three to five times slower. Did not stick. Probe class `StreamingBuf`.
+
+**Across independent hashes: the entries of a dictionary.** The hash of a dictionary sums `Combine(key, value)` over
+its entries: two tail rounds and the finalizer per entry, six multiplies, and no entry depends on another, so here a
+vector multiply's throughput counts and not its latency. Over two arrays of words, no dictionary, one entry per lane:
+
+| Entries | Skylake: scalar / `Vector128` / `Vector256` | N2: scalar / `Vector128` |
+|---|---|---|
+| 3 | 15.5 / 13.1 / 16.0 | 7.7 / 8.8 |
+| 8 | 31.8 / 19.5 / 16.4 | 15.2 / 12.0 |
+| 16 | 58.6 / 34.7 / 24.2 | 27.2 / 22.3 |
+| 100 | 345 / 200 / 112 | 156 / 129 |
+| 1,000 | 3,253 / 1,984 / 1,020 | 1,548 / 1,273 |
+
+Scalar is 3.3 ns an entry on Skylake, six multiplies through the one multiplier port; eight lanes are 1.0 ns. N2 has
+two scalar multipliers and four lanes gain 1.2 times. Fed from a `Dictionary<int, int>` the picture changes
+(nanoseconds; "enumerate" walks the dictionary and xors, the floor):
+
+| Entries | Form | Skylake | Broadwell | N2 |
+|---|---|---|---|---|
+| 100 | enumerate only | 174 | 207 | 94 |
+| 100 | scalar, as emitted today | 451 | 555 | 257 |
+| 100 | words to two stack buffers of 16, vector over the buffers | 657 | 782 | 468 |
+| 100 | buffers of 64 | 550 | 749 | 460 |
+| 100 | buffers of 256 | 810 | 849 | 472 |
+| 100 | four entries from the enumerator into `Vector128.Create`, no memory | 366 | 400 | 453 |
+| 1,000 | scalar | 4,296 | 5,215 | 2,570 |
+| 1,000 | buffers of 16 | 6,134 | 7,490 | 4,484 |
+| 1,000 | four entries into `Vector128.Create` | 3,488 | 3,989 | 4,519 |
+| 16 | scalar / four into `Vector128.Create` | 72.6 / 61.1 | 86.7 / 75.8 | 43.3 / 73.0 |
+| 3 | scalar / four into `Vector128.Create` | 15.5 / 17.0 | 18.2 / 20.7 | 9.6 / 8.6 |
+
+Buffering through memory loses everywhere: the words are stored four bytes at a time and loaded 32 at a time a few
+instructions later, which does not forward. Building the vectors in registers from four enumerator steps gains 19% on
+Skylake and 24 to 28% on Broadwell from 8 entries up, and loses 76% on N2, where moving scalars into vector registers
+is expensive. With a string key the string hash is the cost and every batch form loses (x100: 1,901 scalar against
+2,162 on Skylake). Values are identical to the scalar sum in every form. An x64-only gain for dictionaries whose key
+and value hashes are both plain words: not integrated, since it needs a per-architecture path and an unrolled
+enumerator in generated code. Probe class `EntryFinal`, payloads `probe3` and `probe4`.
+
+**The rest of the file.** `Hash(long)` is a two-word tail and `Hash(Guid)`, `Hash(decimal)`, `Hash(Int128)` are the
+four-word row above: a vector form has either nothing to put in lanes or loses. The `QueueRound` chain and `MixFinal`
+are serial within one hash; only the across-entries form above reaches them. `FinalizeEmptyZero` is a compare. Marvin
+(the netstandard2.0 string hash) threads two words of state through every four bytes with adds, xors and rotates and
+no multiply: serial by construction, with no vector form of the same function. `System.Numerics.Vector<T>`, the only
+vector type on .NET Framework, has no shift before .NET 7, so it can express neither the rotate nor the finalizer's
+xor-shifts: nothing in this file can be written with it there.
+
+**Answer for `DeepEqualsHashCode`:** no vector form of the same stream is faster than the scalar code on Skylake,
+Broadwell or N2, at any arity or length, and the reason is the dependency between a lane's rounds. The one place a
+vector helps is across the entries of an unordered collection, on x64 only.
+
+**Found on the way, not SIMD:** a set whose element hash is a single word (`HashSet<int>`, a set of enums) sums the
+raw words with no per-element finalization, so `{1, 4}` and `{2, 3}` hash alike under every seed
+(`EntryHash` returns `words[0]` when there is one word). Not changed here.
 
 ### 2.9 Other hashes for blocks and wide values: not adopted
 
@@ -454,6 +868,17 @@ Seeded block hashes at each length, nanoseconds (about 8 ns of harness in each):
   As a replacement for `Combine` over an object's fields they win on Skylake (16 fields: 8.8 against 17.0 ns) and lose
   on N2 (19.9 against 8.0), where packing scalars into vectors is expensive. It is a new hash function with a hardware
   requirement and a fallback that would hash differently: left as a decision for the owner.
+- **XxHash3 without its vector code** is slower than the framework's own xxHash32 lanes run straight over the
+  block's 32-bit words. Broadwell, .NET 6 (the 8.0.0 package's scalar `net6.0` build): 1,024 bytes in 405 ns against
+  253, 8,192 in 3,024 against 1,805; at 16 and 64 bytes XxHash3 leads, 11.4 against 14.2 and 21.6 against 26.0.
+  Skylake, .NET Framework 4.8 (the `net462` build): 447 against 291 and 2,756 against 1,682, and behind at every
+  length from 8 bytes. Both are well ahead of the per-element path the netstandard2.1 and net5.0 assets take (694 and
+  782 ns for 1,024 bytes). So on .NET 6, .NET 7 through the net6.0 asset's own dependency aside, and .NET Framework,
+  the package is not buying speed above about 100 bytes, and a block hash without it would serve all four assets that
+  lack vector XxHash3. A dependency decision for the owner; nothing changed.
+- **`BlockEquals` on .NET Framework** has a fixed cost of about 20 ns in `System.Memory`'s `SequenceEqual`: one
+  double compares in 27.6 ns against 7.5 for the loop, 16 in 32.0 against 22.7, and it leads only from about 32
+  doubles (64: 44 against 73). On .NET 6 the call costs 10 ns and leads from 8 doubles.
 - **XxHash3 on N2** is only 1.2 to 1.3 times faster than scalar xxHash32 over the words, where on x64 it is 3.5 to 4.3
   times: the bit-block hash path, like the equality path, is worth much less on ARM64.
 - **XxHash3 for one wide value** (`Matrix4x4`, 64 bytes) against its 16-word `Combine`: 11.2 against 16.7 ns on
@@ -468,13 +893,86 @@ Seeded block hashes at each length, nanoseconds (about 8 ns of harness in each):
 have nothing a vector helps, and `Array.Sort` of the two `long[]` key arrays is 18% of the comparison at 10 elements,
 49% at 100 and 80% at 1,000 on Skylake (11%, 37% and 69% on N2). The runtime has no vectorized sort. A stable byte-wise
 radix sort of the hash half is 1.8 times faster than `Array.Sort` at 1,000 keys and 4.3 times at 10,000 on Skylake, and
-slower below about 500. Not integrated.
+slower below about 500; on N2 it is slower at 1,000 (7.2 µs against 6.2) and 4.3 times faster at 10,000. Not
+integrated. Probe classes `UnorderedPhases` and `KeySort`.
+
+### 2.11 JIT and runtime candidates
+
+Places where the runtime or the JIT does worse than it could, found while measuring the above. Each is stated with
+how sure the observation is and what a quick search of dotnet/runtime turned up; nothing was posted there. An entry
+stays here only if the problem is still present on .NET 11.0.1.
+
+Fixed in .NET 11 and so not a candidate: the shared generic stream that called a reference type's element hash through
+a runtime lookup (2.8), which matters to this repository on .NET 10 only; and `Guid` and `Int128` spans in
+`SequenceEqual<T>`, which .NET 11 compares as bytes.
+
+2. **A struct returned by an inlined getter is copied to the stack before a constant-length `SequenceEqual`, and the
+   unrolled compare then reads the copy with loads that overlap two stores** (the listing in 2.3). Two candidates in
+   one: the copy is avoidable, and where it is kept the unrolled compare could use loads that match the stores. Cost
+   7 ns per compare of a 24-byte struct on Skylake and Broadwell. .NET 8, 10 and 11, x64; on N2 the same shape costs
+   0.7 ns. Certain.
+3. **`(v << n) | (v >>> (32 - n))` on `Vector128<uint>` is not recognized as a rotate.** x64 with AVX-512VL gets
+   `vpslld`, `vpsrld`, `vpor` instead of `vprold`; ARM64 gets `shl`, `ushr`, `orr` instead of `shl` + `sri` (or
+   `ushr` + `sli`). The hand-written forms are 9 to 12% faster in a loop whose body is add, rotate, multiply. The
+   N2 listing, identical on .NET 10 and .NET 11.0.1:
+
+   ```
+   mul     v19.4s, v19.4s, v17.4s
+   add     v16.4s, v16.4s, v19.4s
+   shl     v19.4s, v16.4s, #13
+   ushr    v16.4s, v16.4s, #19
+   orr     v16.4s, v19.4s, v16.4s
+   mul     v16.4s, v16.4s, v18.4s
+   ```
+
+   The x64 listing (`vpslld`, `vpsrld`, `vpor`) is from an AVX2 machine on both runtimes; the Skylake AVX-512 listing
+   is still queued, so on x64 this rests on the measured gap between the two spellings. No upstream issue about
+   recognizing a vector rotate was found. Certain on ARM64, probable on x64 with AVX-512.
+4. **`MemoryExtensions.SequenceEqual<T>` still takes the `IEquatable<T>` loop for `DateTime`, `TimeSpan`, `DateOnly`
+   and `TimeOnly` on .NET 11.0.1**, whose `Equals` is exactly a comparison of their bytes
+   (`RuntimeHelpers.IsBitwiseEquatable<T>` answers false for them; it answers true for `Guid` and `Int128` since
+   [dotnet/runtime#130644](https://github.com/dotnet/runtime/pull/130644)).
+   [#130723](https://github.com/dotnet/runtime/pull/130723) proposes generalizing the test to value types whose
+   `Equals` is field by field, which would cover them; its state was not checked. Probably nothing left to send.
+5. **`DateTimeOffset.Ticks` and `Offset` are expensive reads** (2.5): comparing two values through them costs 3 times
+   the stored fields on x64, and 36 ns on .NET Framework. Not a defect so much as a trap; `EqualsExact` goes the same
+   way.
+6. **`System.IO.Hashing` 11.0.1 ships `net10.0`, `net11.0`, `net462` and `netstandard2.0` builds only.** The first
+   two hold `Vector128`, `Vector256` and now `Vector512` code; the other two are scalar, and a .NET 8 or .NET 9
+   consumer of 11.0.1 resolves the scalar `netstandard2.0` build (10.0.12 had vector `net8.0` and `net9.0` builds and
+   no `Vector512`). Scalar XxHash3 loses to a plain xxHash32 loop from about 100 bytes (2.9). The 240-byte boundary
+   below which no build uses vectors is the algorithm's own. A packaging matter more than a code one; timing of the
+   11.0.1 build is queued.
+7. **`Array.Sort` of `long[]` is not vectorized**, and is 49 to 80% of an unordered comparison here (2.10).
+8. **The experimental SVE API changed between .NET 10 and .NET 11**: a `net10.0` build calling
+   `Sve.CreateWhileLessThanMask8Bit(int, int)` throws `MissingMethodException` on .NET 11.0.1. Expected of an
+   experimental API, and a reason not to ship code on it.
+
+### 2.12 .NET 11
+
+The `net10.0` probe build run on .NET 11.0.1 by roll-forward, as a `net10.0` consumer on .NET 11 runs. One run per
+processor so far, Skylake and N2; Broadwell and the block group are still queued.
+
+- **The constant-length `SequenceEqual` in place now matches the explicit vector compare** on Skylake: `Matrix4x4`
+  3.74 → 2.46 ns (explicit 2.39), 8 doubles 3.70 → 2.46, `Vector3` 2.92 → 2.15, `Guid` 2.50 → 1.65. On N2 it moves
+  less: `Matrix4x4` 3.09 → 2.79 (explicit 2.22). A hand-written vector compare of a single value has nothing left to
+  offer on x64 under .NET 11.
+- **The getter-copy stall is unchanged**: 3 doubles through a getter 10.1 ns on Skylake on both runtimes, `Vector3`
+  8.5; on N2 `Vector3` 5.5 → 6.4.
+- **The shared generic stream is fixed and `Streaming` is slower** (table in 2.8).
+- **Unchanged within noise**: the `DateTimeOffset` rules (Skylake x100: 377 / 136 / 119; N2: 108 / 110 / 74), the
+  vector lane stream and its rotate (Skylake 8,192 bytes: 2,725 shift-or, 2,454 `vprold`, 1,871 scalar), and the
+  dictionary entry forms (Skylake x100: scalar 464, four entries into `Vector128.Create` 370).
+- **The experimental SVE surface changed**: the `net10.0` build's `Sve.CreateWhileLessThanMask8Bit(int, int)` is
+  missing on .NET 11.0.1, so that probe case is skipped there.
+- `RuntimeHelpers.IsBitwiseEquatable<T>` is now true for `Guid` and `Int128`.
 
 ## 3. System.HashCode
 
 Whether .NET's own `System.HashCode` can be made faster with SIMD, 64-bit operations, a different mixing function or
 tighter code, measured on a copy of the runtime's source against modified variants. Prototype outside the repository,
-in `E:\Temp\deq-probes\syshash`.
+in `D:\repos\deep-equals\scratch\syshash` (probe project, payload zips, disassembly, quality output and downloaded
+results).
 
 ### 3.1 What the type's contract leaves open
 
@@ -507,3 +1005,218 @@ Earlier work upstream: [dotnet/corefx#25013](https://github.com/dotnet/corefx/pu
 implementation (its author unrolled `Combine` by hand for speed);
 [dotnet/runtime#70095](https://github.com/dotnet/runtime/pull/70095) made `AddBytes` feed 16-byte blocks straight
 into the four lanes. A search found no proposal for a 64-bit or vector form of the type.
+
+**.NET 11 is the baseline.** `HashCode.cs` at tags `v11.0.0` and `v11.0.1` is byte-identical to `main`, and `v8.0.34`
+and `v10.0.16` are byte-identical to `v8.0.0`. So there are two versions of the source: the .NET 8 and 10 one, and the
+.NET 11 one, which differs only in `AddBytes` (span slicing and `BitConverter.ToInt32` in place of `ref byte`
+arithmetic; same values). Everything below is judged against the real type on .NET 11.0.1; .NET 10 and .NET 8 are
+beside it for history.
+
+### 3.2 How it is measured, and whether the copy can stand in for the real type
+
+The probe (`D:\repos\deep-equals\scratch\syshash\Probe`, targets `net10.0` and `net8.0`) holds:
+
+- **`Sys`**: the real `System.HashCode`, called directly.
+- **`Copy`**: `HashCodeCopy`, the `v10.0.0` file with three edits: the type's name, the seed (below), the two resource
+  strings. Its `AddBytesMain` method is `main`'s `AddBytes`, verbatim, so both versions of the source are present on
+  every runtime.
+- the variants of §3.4.
+
+The copy's seed is the running process's real seed, read from `System.HashCode`'s private `s_seed` by reflection into a
+`static readonly` field, so the JIT folds it to a constant exactly as it does in the runtime, and the copy can be
+checked value for value. `Probe.dll --check` asserts, on each runtime, that `HashCodeCopy.Combine` of 1 to 8 values,
+`Add` loops, `AddBytes` and `AddBytesMain` of 0 to 300 bytes after 0 to 5 queued values all return exactly what
+`System.HashCode` returns; it passes on .NET 8.0.34, 10.0.16 and 11.0.1.
+
+**The copy performs like the real type.** The tier-1 machine code of a `Combine` loop is the same for both (§3.3),
+and every run below has `Sys` and `Copy` side by side; on Neoverse N2 they agree to the third digit (`Combine` of
+1 to 8 `int`, .NET 11: 1.03 / 1.03, 1.38 / 1.38, 1.67 / 1.67, 2.77 / 2.77, 3.15 / 3.15, 3.46 / 3.46, 3.91 / 3.92,
+4.23 / 4.23 ns). Where the two differ in a table the cause is named there.
+
+**Two call shapes** for `Combine` of `int`, because they stress different things:
+
+- *throughput* (`CombT1` to `CombT8`): `for (i = 0; i < 1024; i++) s += Combine(d[i], ..., d[i + n - 1])`. Calls are
+  independent, so the processor overlaps them; the time is bound by instruction count and multiplier ports.
+- *latency* (`CombL1`, `L2`, `L4`, `L8`): `j = h & 1023; h = Combine(d[j], ..., d[j + n - 1])`. Each call's inputs are
+  read at an index taken from the previous hash, as a `Dictionary` lookup reads a bucket at an index taken from the
+  hash; the time is the dependency chain through the hash plus one load.
+
+Times are nanoseconds per `Combine` call. Typed inputs (`long`, `double`, `Guid`, `decimal`, `string`, an eight-member
+mix), `Add` loops of 8, 64 and 1,000 values, and `AddBytes` of 4 to 4,096 bytes are separate classes.
+
+**A measurement trap, found and fixed.** In the first runs the first benchmarks of a process were measured while the
+runtime was still promoting code to tier 1: the seven iterations of one `Add` loop ranged from 39 to 227 ns. The
+in-process toolchain keeps jitting new code, which keeps postponing tier-1 promotion. From payload `p3` on, each
+class's setup calls all of its benchmark methods for three rounds with pauses before BenchmarkDotNet measures any
+(`Warm.cs`). Tables below come from `p3` or later unless they say otherwise.
+
+### 3.3 What the .NET 11 JIT already makes of the type: "same algorithm, better code"
+
+Read from `DOTNET_JitDisasm` on .NET 11.0.1, x64, tier 1.
+
+**`Combine` is already as good as xxHash32 allows.** `HashCode.Combine<int, int>` is fully inlined into its caller
+(no call, no box, no dispatch for `value?.GetHashCode() ?? 0`), the seed is a constant, and `MixEmptyState() + 8`
+folds into one immediate. The whole of `s += HashCode.Combine(d[i], d[i + 1])`:
+
+```asm
+mov      r10d, edx
+imul     r10d, dword ptr [rax+4*r10+0x10], 0xC2B2AE3D   ; hc1 * Prime3
+add      r10d, 0xB5C13D18                                ; + (seed + Prime5 + 8)
+rol      r10d, 17
+imul     r10d, r10d, 0x27D4EB2F                          ; * Prime4
+inc      edx
+cmp      edx, r8d
+jae      RNGCHKFAIL
+mov      r9d, edx
+imul     r9d, dword ptr [rax+4*r9+0x10], 0xC2B2AE3D      ; hc2 * Prime3
+add      r10d, r9d
+rol      r10d, 17
+imul     r10d, r10d, 0x27D4EB2F
+mov      r9d, r10d ; shr r9d, 15 ; xor r9d, r10d
+imul     r10d, r9d, 0x85EBCA77                           ; MixFinal
+mov      r9d, r10d ; shr r9d, 13 ; xor r9d, r10d
+imul     r10d, r9d, 0xC2B2AE3D
+mov      r9d, r10d ; shr r9d, 16 ; xor r9d, r10d
+add      ecx, r9d
+```
+
+Six multiplies and nothing to remove. The same holds at 8 values (18 multiplies, all inlined) and on .NET 10 and
+.NET 8. Adding `AggressiveInlining` to `Combine` (`CopyInl`) changed nothing on Skylake or N2 (.NET 10, `p1`: every
+arity within 1% of `Copy` except two noisy cells), because the JIT inlines it already. **Did not stick: nothing to
+gain.**
+
+**An `Add` loop is already held in registers.** `var hc = new HashCode(); foreach (int v in d) hc.Add(v); return
+hc.ToHashCode();` compiles, at tier 1 with the default dynamic PGO, to one loop with `Add<T>` and the private
+`Add(int)` inlined and all eight fields of the struct in registers (`_v1`..`_v4` in `eax`, `edx`, `r8d`, `r10d`; the
+queue in `r9d`, `r11d`, `ebx`; `_length` in `esi`/`r14d`); the four `Round`s run every fourth iteration. What is left
+is the queue's position test, three compare-and-branch pairs per value. So there is no missed struct promotion on
+.NET 11 (nor on .NET 10). §3.7 has the timings, including two rewrites of the bookkeeping that did not help.
+
+**`AddBytes` is the one place where the C# costs something** (a library matter, not a JIT one). The block loop reads
+and writes the four lanes through `this`, and the JIT cannot keep them in registers because the span being hashed may
+alias the struct. .NET 10's loop, per 16 bytes:
+
+```asm
+mov      edx, dword ptr [rbx]            ; _v1
+imul     eax, dword ptr [rdi], 0x85EBCA77
+add      edx, eax
+rol      edx, 13
+imul     edx, edx, 0x9E3779B1
+mov      dword ptr [rbx], edx            ; _v1 again: a store the next iteration loads
+...                                      ; the same for _v2, _v3, _v4
+add      dword ptr [rbx+0x1C], 4         ; _length
+add      rdi, 16
+```
+
+Each lane's dependency chain is add, rotate, multiply (5 cycles on Intel) plus a store-to-load forward (about 4 to 5
+more). §3.8 measures holding the lanes in locals.
+
+### 3.4 The variants
+
+All take the same inputs as `Combine`: the 32-bit `GetHashCode()` of each value, `h1..hn`. `Pk(a, b)` is
+`a | (ulong)b << 32`. Words: `w0 = Pk(h1, h2)`, `w1 = Pk(h3, h4)`, a missing value is 0. `Mum(a, b)` is multiply-fold:
+the 128-bit product of two 64-bit words, high half xor low half (x64 `mulx` + `imul`, ARM64 `umulh` + `mul`).
+`Fold(h) = (int)(h ^ (h >> 32))`. Secrets `K0..K3` are 64 random bits each per process (`K1..K3` odd);
+`Ln = K1 + n * K2` carries the number of values; `Q0..Q7` are 32-bit secrets. Each variant has a `Combine` for 1 to 8
+values generated by `gen.py`; the ones that went furthest also have a streaming struct whose `Add`...`ToHashCode`
+equals their `Combine` (checked by `--check`), as the contract requires.
+
+| Variant | Values change | Definition |
+|---|---|---|
+| `CopyInl` | no | The copy with `AggressiveInlining` on `Combine`. |
+| `V128` | no | xxHash32's four lanes in one `Vector128<uint>` for 4 or more values: `acc = RotL(acc + in * Prime2, 13) * Prime1`, lanes extracted for the scalar `MixState`. |
+| `XxFin1` | yes | xxHash32 with `MixFinal` replaced by one 64-bit multiply: `Fold(hash * K1)`. |
+| `XxH64` | yes | xxHash64 over the words (reference): under 4 words `h = K0 + P5 + 4n`, a tail round per word; 4 words use the four lanes and the four merge rounds; xxHash64's avalanche; low 32 bits. |
+| `MumW1` | yes | Each block of 4 values but the last: `S = Mum(w0 ^ S, w1 ^ K1)`, `S` starting at `K0`. Last block: `Fold(Mum(w0 ^ S, w1 ^ Ln))`. One multiply-fold for up to 4 values, two for up to 8. |
+| `MumW1B` | yes | `MumW1` with `Mum` written as `Math.BigMul(a, b, out lo)`. |
+| `MumA` | yes | One word per multiply-fold against a secret: `S = Mum(w ^ S, K1)`, last `Fold(Mum(w ^ S, Ln))`. |
+| `MumW2` | yes | `MumW1`'s blocks; last block as rapidhash and wyhash finish: `a = w0 ^ S; b = w1 ^ K1; (hi, lo) = a * b; Fold(Mum(lo ^ K2 ^ n, hi ^ K1))`. Two multiplies deep at any size. |
+| `MumF1` | yes | `MumW1`'s blocks; last block `h = Mum(w0 ^ S, w1 ^ Ln); return (int)((h * K3) >> 32)`. One multiply-fold and one plain multiply. |
+| `NH` | yes | One 32x32 to 64-bit multiply per pair of values, as UMAC's NH and XXH3's accumulator do, on one 64-bit accumulator: `acc = Ln; acc += (ulong)(h1 ^ Q0) * (h2 ^ Q1) + Pk(h2, h1);` likewise `(h3, h4)` with `Q2, Q3` and so on; then `acc ^= acc >> 32; return (int)((acc * K3) >> 32)`. Adding the pair itself keeps a pair distinguishable when one factor is zero. Needs no 128-bit product, so the same code suits 32-bit targets. Streaming: the accumulator is scrambled (`acc = (acc ^ acc >> 31) * K1`) before every ninth value. |
+| `Aes` | yes | Up to 4 values as one 128-bit block: `x = block ^ KV0; x = AESENC(x, KV1 ^ n); x = AESENC(x, KV2)`, low 32 bits. 5 to 8 values: one more round absorbing the second block. ARM64: `AESE` with a zero key, `AESMC`, xor key. |
+| `Aes3` | yes | `Aes` with a third closing round. |
+| `Crc` | yes | `c = seed + n; c = crc32c(c, word)` per word (hardware CRC32C), returned as is. A speed ceiling, not a candidate. |
+
+### 3.5 Hash quality
+
+`Probe.dll --quality`, deterministic and not a timing, run for three sets of secrets (`PROBE_SEED=1`, `2`, `3`;
+xxHash32 runs with the process's real random seed). For each structured input set: full 32-bit collisions (a random
+function gives about 128 over 2^20 inputs), and chi-squared per degree of freedom of the bucket counts for the hash
+modulo a prime near the set's size (`Dictionary`), its low bits and its high bits (1.0 is a uniform spread).
+Avalanche: over 20,000 random inputs, flip each input bit and record how often each output bit flips; the bias is the
+distance from one half (the noise floor of this sample is about 0.003 mean, 0.015 worst).
+
+Collisions, range over the three seeds:
+
+| Input set (inputs) | xxHash32 | MumW1 | MumW2 | MumF1 | NH | XxH64 | Aes3 | Crc |
+|---|---|---|---|---|---|---|---|---|
+| 1 value, 0..2^20 (1,048,576) | 0 | 111 to 128 | 137 to 148 | 113 to 145 | 117 to 134 | 120 to 128 | 92 to 176 | 0 |
+| 1 value, multiples of 4096 (1,048,576) | 0 | 118 to 144 | 126 to 138 | 116 to 148 | 144 to 145 | 102 to 130 | 112 to 160 | 0 |
+| 2 values, grid 0..1023 x 0..1023 (1,048,576) | 0 | 172 to 209 | 121 to 133 | 101 to 142 | 120 to 152 | 134 to 151 | 128 to 160 | 0 |
+| 2 values, grid in the top 10 bits (1,048,576) | 0 | 194 to 204 | 108 to 141 | 103 to 136 | 126 to 132 | 124 to 130 | 140 to 180 | 0 |
+| 2 values, a*0x10001 and -b (1,048,576) | 0 | 124 to 130 | 111 to 151 | 131 to 136 | 119 to 130 | 122 to 130 | 124 to 156 | 0 |
+| 3 values, i, i+1, i+2 (1,048,576) | 0 | 113 to 127 | 115 to 142 | 117 to 142 | 118 to 145 | 111 to 124 | 128 to 140 | 0 |
+| 4 values, grid 0..31 each (1,048,576) | 30 to 209 | 183 to 226 | 121 to 143 | 117 to 139 | 125 to 158 | 108 to 143 | 64 to 128 | 0 |
+| 5 values, only the second varies (1,048,576) | 0 | 130 to 145 | 117 to 134 | 123 to 134 | 112 to 147 | 129 to 143 | 120 to 137 | 0 |
+| 8 values, only the last varies (1,048,576) | 0 | 112 to 142 | 136 to 149 | 120 to 131 | 120 to 138 | 139 to 150 | 124 to 156 | 0 |
+| 8 values, aaaabbbb grid (1,048,576) | 28 to 30 | 116 to 129 | 112 to 132 | 128 to 147 | 119 to 133 | 107 to 124 | 107 to 134 | 0 |
+| 2 values, at most two bits set (2,081) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 4 values, every arrangement of 8 special values (4,096) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| arity 1 to 8, zero padded (32,768) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Bucket spread, lowest to highest chi-squared per degree of freedom over the ten sets of 2^20 inputs and three seeds:
+
+| Buckets | xxHash32 | MumW1 | MumW2 | MumF1 | NH | XxH64 | Aes3 | Crc |
+|---|---|---|---|---|---|---|---|---|
+| hash mod prime | 0.998 to 1.003 | 0.996 to 1.005 | 0.997 to 1.002 | 0.997 to 1.003 | 0.996 to 1.022 | 0.998 to 1.003 | 0.997 to 1.003 | 0.928 to 1.131 |
+| low 20 bits | 0.997 to 1.002 | 0.982 to 1.079 | 0.997 to 1.002 | 0.997 to 1.002 | 0.998 to 1.003 | 0.997 to 1.003 | 0.998 to 1.003 | 0.000 to 3.000 |
+| high 20 bits | 0.996 to 1.003 | 0.981 to 1.079 | 0.998 to 1.002 | 0.997 to 1.002 | 0.998 to 1.003 | 0.997 to 1.002 | 0.998 to 1.002 | 0.000 to 2.994 |
+
+Avalanche, mean bias / worst bias, the worse of the three seeds:
+
+| Values | xxHash32 | MumW1 | MumW2 | MumF1 | NH | XxH64 | Aes3 | Crc |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 0.0029 / 0.014 | 0.1441 / 0.475 | 0.0029 / 0.016 | 0.0029 / 0.013 | 0.0030 / 0.016 | 0.0028 / 0.013 | 0.0028 / 0.017 | 0.5000 / 0.500 |
+| 2 | 0.0029 / 0.014 | 0.1640 / 0.474 | 0.0028 / 0.013 | 0.0031 / 0.026 | 0.0029 / 0.014 | 0.0028 / 0.014 | 0.0028 / 0.013 | 0.5000 / 0.500 |
+| 3 | 0.0028 / 0.014 | 0.0029 / 0.055 | 0.0029 / 0.015 | 0.0029 / 0.014 | 0.0029 / 0.014 | 0.0028 / 0.014 | 0.0028 / 0.014 | 0.5000 / 0.500 |
+| 4 | 0.0029 / 0.014 | 0.0029 / 0.013 | 0.0029 / 0.013 | 0.0029 / 0.014 | 0.0028 / 0.013 | 0.0028 / 0.013 | 0.0029 / 0.016 | 0.5000 / 0.500 |
+| 5 | 0.0029 / 0.014 | 0.0297 / 0.481 | 0.0029 / 0.015 | 0.0028 / 0.016 | 0.0028 / 0.019 | 0.0028 / 0.016 | 0.0029 / 0.015 | 0.5000 / 0.500 |
+| 8 | 0.0028 / 0.014 | 0.0028 / 0.014 | 0.0028 / 0.013 | 0.0028 / 0.015 | 0.0029 / 0.016 | 0.0028 / 0.015 | 0.0029 / 0.014 | 0.5000 / 0.500 |
+
+What this decides:
+
+- **`MumW2`, `MumF1`, `NH`, `XxH64` and `Aes3` are indistinguishable from a random function** on every set, and their
+  avalanche is at the noise floor, as xxHash32's is. They pass.
+- **xxHash32 is a bijection of any single value**, so it has no collisions at all where one value varies; the 64-bit
+  variants behave like a random 32-bit function there (about 128 collisions per million keys). That is a real
+  difference, and a small one: a table of a million entries has far more bucket collisions than that either way.
+  xxHash32 is not uniformly better: on the 4-value grid it gave 30, 53 and 209 collisions on three seeds.
+- **`MumW1` fails the type's avalanche goal** whenever the last block holds 1 or 2 values (1, 2 and 5 values above):
+  a multiply by a constant leaves some output bits almost never or almost always flipping (worst bias 0.47), and on
+  small grids it collides 1.5 times as often as a random function. One multiply-fold is not enough for one word.
+  `MumA` has the same defect at every size. **Did not stick.**
+- **`XxFin1` fails** the same way (mean bias 0.04 to 0.08, worst 0.44): one multiply cannot replace `MixFinal`.
+  **Did not stick.**
+- **Two AES rounds are not enough when 32 bits are taken out** (`Aes`): 786,432 collisions on the 2-value grids. The
+  low 32 bits after two rounds depend on the input through only four bytes of the state after round one, each mixing
+  four input bytes, so inputs that differ in bytes feeding the same one collapse. A third round removes it (`Aes3`).
+- **`Crc` fails by construction**: CRC is linear, so no output bit depends on an input bit with probability one half
+  (bias 0.5 everywhere), bucket spreads are either perfect or 3 times too uneven, and the seed only xors a constant
+  into the result, so two inputs that collide under one seed collide under every seed.
+- Five other finalizers were tried in the quality check alone (`Quality.cs`, `ExpR1`, `ExpR2`, `ExpX2`, `ExpNHa`,
+  `ExpNHd`: a rotated copy of the word as second multiplicand; two plain multiplies; NH without the xor-shift; NH
+  finished by a multiply-fold). All left a worst bias of 0.36 to 0.5 at some size and went no further.
+
+Known weak points of what passes, stated plainly. Multiply-fold returns 0 when either multiplicand is 0: an input word
+equal to a 64-bit secret, 2^-64 per input and not constructible without the secret. `NH` has the same shape at 32 bits
+(a value equal to its `Q` secret zeroes its pair's product, 2^-32 per value), which is why the pair itself is added to
+the accumulator. None of these claims resistance to an adversary, and nor does the type (§3.1).
+
+## 4. JIT lab
+
+Patches to the .NET 11 JIT, and to CoreLib, tried against the problems the other sections turn up: a candidate is
+checked against .NET 12 first, patched if `main` does not already fix it, built, and measured on a runtime that differs
+from its baseline only by the patch. The runtime clone and the harness are outside the repository, in
+`D:\repos\deep-equals`; repository-side repros are on branch `jit-lab`.
+
+*No findings recorded yet.*
