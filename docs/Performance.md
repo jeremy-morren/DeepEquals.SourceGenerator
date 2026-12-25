@@ -14,20 +14,259 @@ running BenchmarkDotNet in process:
 
 | Node | CPU | Instruction sets | OS | Runtimes |
 |---|---|---|---|---|
-| x64, two nodes | Intel Xeon Platinum 8171M (Skylake-SP) | AVX2, AVX-512 | Windows Server 2022 | .NET 10.0.16, 8.0.34, 6.0.36, .NET Framework 4.8 |
+| x64, two nodes | Intel Xeon Platinum 8171M (Skylake-SP) | AVX2, AVX-512 | Windows Server 2022 | .NET 11.0.1, 10.0.16, 8.0.34, 6.0.36, .NET Framework 4.8 |
 | x64, one node | Intel Xeon E5-2673 v4 (Broadwell) | AVX2 | Windows Server 2022 | the same |
-| ARM64, one node | Neoverse N2 (Azure Cobalt 100) | NEON, AES, CRC32, SVE2 | Ubuntu 24.04 | .NET 10.0.16, 8.0.34, 6.0.36 |
+| ARM64, one node | Neoverse N2 (Azure Cobalt 100) | NEON, AES, CRC32, SVE2 | Ubuntu 24.04 | .NET 11.0.1, 10.0.16, 8.0.34, 6.0.36 |
 
 These are 2-vCPU cloud machines, so numbers are compared only inside one run on one node, and a difference under about
 5 to 10% is unresolved unless repeated. There is no AMD node: a conclusion that rests on Intel's instruction costs says
 so. Each entry names the runtime and the CPU it was measured on.
+
+.NET 11 was added to the nodes partway through, so the earliest entries have no .NET 11 column. A .NET 11 number is
+the `net10.0` build run on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`) unless the entry says the probe was
+compiled for `net11.0`: the package has no `net11.0` asset, so that is what a .NET 11 consumer gets.
 
 ## 1. Hashing 64-bit words
 
 Whether the generated `GetHashCode` gets faster by consuming 64-bit words instead of 32-bit ones, by some route other
 than the xxHash64 stream that Future notes §2.1 already rejected. Code on branch `perf/hash64`.
 
-*No findings recorded yet.*
+**Status, 25 December.** Probe stage: nothing is integrated yet. The probe is a scratch BenchmarkDotNet project
+(`E:\Temp\deq-probes\hash\probe1`), every variant beside the current stream in one process. `Gen` is the comparer the
+generator emits today; `X32` is the same stream written by hand. Times are nanoseconds per hash unless a row says
+otherwise. These numbers measure throughput: BenchmarkDotNet's calls are independent, so consecutive hashes overlap in
+the processor. Latency runs are queued (§1.9).
+
+### 1.1 A multiply-fold stream over 64-bit words
+
+**What.** A different algorithm from xxHash64: each pair of 64-bit words is xored with two per-process secrets and
+multiplied to 128 bits, the two halves of the product are xored together (the "mum" step of wyhash and XXH3's
+17-to-128-byte routine), the folds of all pairs are summed, and one XXH3 avalanche closes the hash. One multiply per
+two 64-bit words, every multiply independent of the others, no lanes to merge. Two 32-bit words pack into one 64-bit
+word. Variants: `BigMul` takes the product from `Math.BigMul`; `mulx` takes the high half from
+`Bmi2.X64.MultiplyNoFlags` and the low half from a second multiply; `inlined` marks every arity
+`AggressiveInlining` instead of only the first three; `xxHash64` is the removed option's algorithm, as a reference.
+
+.NET 10.0.16, Xeon Platinum 8171M (Skylake-SP), one run:
+
+| Object | Current | BigMul | mulx | mulx, inlined | xxHash64 |
+|---|---|---|---|---|---|
+| 2 `int` | 1.81 | 2.53 | 2.51 | 2.56 | 3.27 |
+| 3 `int` | 2.93 | 2.40 | 1.81 | 2.51 | 4.85 |
+| 2 `long` | 4.51 | 2.02 | 1.68 | 1.62 | 5.11 |
+| 12 `int` | 13.07 | 7.85 | 6.60 | 6.88 | 18.39 |
+| 24 `int` | 25.52 | 16.41 | 15.06 | 12.94 | 26.05 |
+| 12 `double` | 23.82 | 13.25 | 11.50 | 9.82 | 22.52 |
+| 16 `long` | 30.17 | 17.24 | 14.54 | 12.73 | 26.75 |
+| `Point3`, 3 doubles | 7.00 (`Gen` 12.95, §1.8) | 2.86 | 3.38 | 2.97 | 6.13 |
+| 12 mixed (3 strings, 3 ints, 2 longs, double, decimal, DateTime, Guid) | 71.9 | 60.0 | 60.0 | 56.5 | 69.6 |
+| 24 mixed | 145.5 | 115.2 | 111.1 | 108.0 | 127.7 |
+| `Money` (decimal, string) | 23.67 | 20.86 | 21.16 | 21.05 | 25.70 |
+| Customer (2 strings, int, long, Guid, DateTime, decimal, double) | 51.74 | 60.34 | 61.14 | 58.33 | 71.54 |
+
+The Broadwell node (Xeon E5-2673 v4) agrees in the same run shape: 12 `int` 14.76 → 8.50 (mulx), 16 `long` 32.63 →
+16.39, 12 `double` 25.92 → 11.97, Customer 59.62 → 71.42.
+
+.NET 10.0.16, Neoverse N2 (ARM64), one run. `constants` holds the secrets in `static readonly` fields, which the JIT
+folds into the code; `loaded` holds them in ordinary static fields:
+
+| Object | Current | constants | loaded | xxHash64 |
+|---|---|---|---|---|
+| 2 `int` | 0.65 | 0.82 | 0.99 | 1.79 |
+| 3 `int` | 0.92 | 1.04 | 1.19 | 2.64 |
+| 2 `long` | 2.28 | 0.98 | 0.93 | 2.28 |
+| 12 `int` | 4.88 | 4.58 | 3.58 | 9.07 |
+| 24 `int` | 10.18 | 9.40 | 6.89 | 10.91 |
+| 12 `double` | 9.94 | 8.11 | 6.16 | 9.58 |
+| 16 `long` | 12.39 | 11.49 | 8.68 | 11.55 |
+| `Point3` | 3.32 (`Gen` 5.69) | 2.19 | 1.69 | 3.42 |
+| 12 mixed | 36.9 | 39.0 | 35.0 | 40.4 |
+| 24 mixed | 74.4 | 71.6 | 67.5 | 69.6 |
+| `Money` | 12.27 | 12.73 | 11.91 | 13.74 |
+| Customer | 25.9 | 47.1 | 43.8 | 50.4 |
+
+**Why it moves.** On these Intel cores every multiply goes through one port, and xxHash32 spends two multiplies per
+32-bit word: 16 longs are 66 multiplies. The fold spends one widening multiply per two longs. On the N2, which
+multiplies on two ports, the current stream is already close to two multiplies per cycle, so the gain is smaller, and
+on ARM64 a 64-bit constant costs up to four instructions, which is why loading the secrets beats folding them in.
+xxHash64 loses or draws on both architectures, as Future notes §2.1 found on x64.
+
+**Outcome of the throughput runs: sticks for numeric and wide shapes, unresolved where string hashes dominate.**
+Objects of numbers hash in 0.4 to 0.6 of the time on x64 and 0.4 to 0.75 on ARM64. Two or three `int` fields do not
+gain in throughput (ARM64: 1.1 to 1.5 times slower, at the harness's floor). **Customer is 1.2 times slower on
+Skylake, 1.35 on Broadwell and 1.7 on ARM64 with every 64-bit variant, xxHash64 included**, while the 12-field mixed
+object, which holds the same field types, gains. §1.10 takes that apart: it is not the stream.
+
+**Latency runs** (revised 25 December, later run). The same shapes with each hash feeding a field of the object the
+next hash reads, 100 hashes per call, so the figure is the time from input to result plus one store-to-load forward
+that every variant pays alike. Nanoseconds per hash, .NET 10.0.16, Skylake-SP, one run (`p3-net10.0.zip`,
+`dotnet Probe.dll --filter '*WL_*'`):
+
+| Object | `Gen` | `X32` | BigMul | BigMul, secrets loaded | mulx | mulx, inlined |
+|---|---|---|---|---|---|---|
+| 2 `int` | 11.05 | 10.87 | 6.98 | 6.94 | 6.34 | 6.42 |
+| 3 `int` | 12.40 | 12.21 | 6.90 | 6.76 | 6.30 | 6.19 |
+| 2 `long` | 12.13 | 12.42 | 6.69 | 7.03 | 6.04 | 6.35 |
+| 12 `int` | 15.74 | 15.73 | 8.91 | 8.62 | 7.38 | 7.41 |
+| 24 `int` | 26.72 | 26.65 | 14.80 | 14.29 | 13.49 | 12.77 |
+| 12 `double` | 27.23 | 27.32 | 13.73 | 13.22 | 12.57 | 13.36 |
+| 16 `long` | 31.25 | 31.12 | 18.25 | 16.65 | 15.68 | 15.65 |
+| `Point3` | 28.47 | 21.09 | 11.94 | 12.19 | 11.40 | 11.45 |
+| 12 mixed | 68.4 | 70.1 | 53.6 | 52.7 | 53.8 | 51.8 |
+| 24 mixed | 136.8 | 143.7 | 111.7 | 115.1 | 107.1 | 102.9 |
+| Customer | 52.2 | 52.5 | 39.0 | 42.3 | 38.3 | 38.0 |
+| `Money` | 40.7 | 21.5 | 33.5 | 34.9 | 34.8 | 35.4 |
+
+In latency every shape gains, the small ones included: two `int` fields take 6.3 ns from input to hash against 11.0,
+because one multiply and an avalanche (about 13 cycles) replace two rounds and a finalization (about 22). Customer
+gains 27% here, against the 20% loss in the throughput run. `Money` is the exception, and it is the decimal
+store-forwarding stall of Future notes §2.1 again: the chain writes the decimal (`o.Amount = h`, stored as two 32-bit
+fields and one 64-bit field) and the 64-bit variants then read its first eight bytes as one word, which spans the two
+32-bit stores and cannot be forwarded. The hand-written 32-bit stream reads four 32-bit words and forwards. A decimal
+that was stored long ago does not show it (§1.2). The fix to carry into any adoption: read a decimal's first word as
+two 32-bit reads joined, the widths the runtime writes it at; §1.2 prices that at 0.4 ns.
+
+### 1.2 Wide leaves as nested hashes
+
+**What.** `Hash(long)` and the 16-byte leaves (`Guid`, `decimal`) as one fold instead of a `Combine` of two or four
+32-bit words: `fold only` returns the folded product, `fold + avalanche` adds XXH3's avalanche. 100 hashes summed per
+call, so nanoseconds per hash is the figure divided by 100. .NET 10.0.16, Skylake-SP:
+
+| Leaf | Current | fold only (mulx) | fold + avalanche |
+|---|---|---|---|
+| `long`, 100 independent | 331.6 | 171.4 | 251.0 |
+| `long`, 100 chained (latency) | 1,147 | 425.5 | 613.0 |
+| `Guid`, in place | 584.7 | 211.2 | 290.2 |
+| `decimal`, in place | 578.0 | 210.8 | 290.3 |
+| `decimal` member, copied to a local first | 705.2 | 267.7 (two 64-bit reads), 312.3 (int, int, long reads) | |
+| `decimal` member, read in place | 597.2 | 211.0 | |
+
+**Outcome: sticks in the probe.** About half the time per leaf and 0.4 to 0.55 of the latency. `fold only` is not
+adoptable (§1.6), so the usable figure is the avalanche column. Two 64-bit reads out of a copied decimal showed no
+store-forwarding stall on .NET 10; .NET 8 is not measured yet.
+
+### 1.3 Entry hashes of unordered collections
+
+**What.** The per-entry `Combine(key, value)` of a dictionary as one multiply with the key and the value as the two
+multiplicands, against the current two rounds and a finalization. Whole-dictionary hash of 100 entries, nanoseconds.
+`polynomial` is the hand-written `key * -1521134295 + value`, the floor the downstream ratio is measured against.
+
+| Dictionary, .NET 10.0.16 | Current | fold + avalanche | 64-bit product + avalanche | polynomial |
+|---|---|---|---|---|
+| `Dictionary<SkuId, int>`, Skylake-SP | 449.9 | 413.5 | 332.0 | 175.2 |
+| `Dictionary<SkuId, int>`, Broadwell | 545.7 | 495.2 | not run | 206.5 |
+| `Dictionary<string, decimal>`, Skylake-SP | 2,422 | 1,987 | | 1,859 (string hashes alone: 1,543) |
+
+**Outcome: unresolved for the cheap-key dictionary, sticks for the decimal-valued one.** The `SkuId` loop is dominated
+by enumeration (175 ns of the 450) and its variants move by tens of nanoseconds with code layout between runs, so the
+8 to 26% is not yet separated from noise. The string-keyed dictionary gains 18% and lands within 7% of the
+polynomial.
+
+### 1.4 The ordered stream (`HashSpan`, `Streaming`): did not stick
+
+Four element hashes per multiply, in one, two or four chains, against the current four xxHash32 lanes. 100 elements,
+.NET 10.0.16, Skylake-SP: cheap elements 88.3 ns current against 105.4, 94.7 and 91.2; 100 strings 1,436 against
+1,439. The four lanes over independent element hashes already cost under a nanosecond per element, and the element
+hashes dominate. The ordered stream stays xxHash32.
+
+### 1.5 A member stream hashed as bytes through the library's XxHash3: did not stick
+
+`Point3`'s 24 bytes in place: 9.07 ns against 3.32 for the fixed-arity fold (and 12.95 generated today). 16 longs
+copied to the stack: 25.6 against 17.2 (29.9 today). The library call and its length dispatch cost more than the
+fixed-arity code saves. .NET 10.0.16, Skylake-SP.
+
+### 1.6 Hash quality of the candidates
+
+Not timings; run locally over this process's secrets. Avalanche is the largest deviation from one half, over every
+input bit and output bit, of the chance that flipping one flips the other (4,096 samples; an ideal function shows
+about 0.03).
+
+| Function | Avalanche, random inputs | Avalanche, small counters | Collisions in 2^20 structured inputs (expected about 128) |
+|---|---|---|---|
+| fold, summed, XXH3 avalanche | 0.030 | 0.032 | 109 to 156 |
+| fold, summed, no finalization | 0.03 to 0.39 | 0.39 to 0.50 | 108 to 156 |
+| one fold of a `long`, no finalization | 0.37 | 0.50 | 109 to 126 |
+| xxHash32 `Combine` (current) | 0.032 | 0.033 | 0 on counters |
+
+A fold without a finalization fails avalanche outright: flipping one input bit changes the product by a fixed
+multiple of the other multiplicand, so some output bits always or never flip. One more multiply (the avalanche) fixes
+it; no variant without it is adoptable. For entries, the test is whether the sum of two entry hashes survives swapping
+the two values (the reason Future notes §2.7 keeps a per-entry finalization): 2^24 trials each of small keys, keys one
+bit apart and random keys. Key and value as the two multiplicands: 0 survivals with or without the avalanche. Key and
+value packed into one word times a secret, no avalanche: 3 to 37 survivals. The low 64 bits of the product alone, no
+avalanche: 274. Both of the last two are clean with the avalanche. The polynomial survives every swap.
+
+### 1.7 What the JIT does with the multiply
+
+- `Math.BigMul(ulong, ulong, out ulong)` on x64, .NET 8.0.34 and 10.0.16: `mulx` writes the low half through a
+  pointer to a stack slot and the next instruction reloads it. `Bmi2.X64.MultiplyNoFlags(a, b) ^ (a * b)` compiles to
+  `mulx` and `imul` with no memory: 4.3 ns against 4.8 per chained `long` hash, and the fastest column of §1.1.
+- `static readonly ulong` secrets become immediates at Tier1. On x64 that is neutral against loading them; on ARM64
+  it is a loss (16 longs: 11.49 ns folded in, 8.68 loaded).
+
+### 1.8 Found on the way: a small struct's public hash nests a hash per member
+
+The comparer class of a struct that is compared inline (at most four members, all read directly) writes its
+`GetHashCode` as `Combine(Hash(x), Hash(y), Hash(z))`: one finished hash per wide member, then a hash of those. The
+struct's own core, `GetHashCode_Point3`, puts the six words in one stream. `Point3`, .NET 10.0.16: 12.95 ns through
+the comparer, 7.00 as one xxHash32 stream, 2.86 as one fold stream, and 5.24 for the record struct's own
+`GetHashCode`. This is most of the 2.4 that Future notes §2.7 records for `record struct Point3`, and it is
+independent of the 64-bit question.
+
+### 1.9 Queued
+
+.NET 8 and .NET Framework 4.8 runs of every shape (on .NET Framework a 128-bit product costs four multiplies), the
+latency runs on Broadwell and ARM64, a 32-bit process, and a second run of the string diagnostics below.
+
+### 1.10 Customer in the throughput runs: two string hashes in one core, not the stream
+
+**What.** The 64-bit Customer core changed one thing at a time (`p3-net10.0.zip`, `dotnet Probe.dll --filter
+'*CustDiag*'`). Every 64-bit row calls the same nine-word fold. Nanoseconds per hash, .NET 10.0.16:
+
+| Variant | Broadwell, run 1 | Broadwell, run 2 | Neoverse N2 |
+|---|---|---|---|
+| `X32`, the current stream, 17 words | 57.77 | 58.13 | 25.70 |
+| 64-bit, as §1.1 | 75.60 | 82.18 | 46.87 |
+| the same, every field read into a local before the strings are hashed | 81.74 | 82.24 | 47.66 |
+| the same, the string word last | 78.92 | 74.00 | 47.84 |
+| the same, `Guid` and decimal copied to locals first | 78.45 | 74.18 | 46.96 |
+| the same, the `Guid` read as four 32-bit words and packed | 50.68 | 52.76 | 28.14 |
+| the same, `Guid` and decimal both read as 32-bit words and packed | 52.50 | 47.99 | 28.08 |
+| the same without the `Guid` | 76.29 | 69.34 | 44.53 |
+| the same without the decimal | 73.89 | 72.16 | 44.26 |
+| the same without the strings (8 words) | 11.14 | 11.21 | 5.28 |
+| `X32` without the strings (15 words) | 22.05 | 21.21 | 10.65 |
+| the two strings alone, fold of one packed word | 70.16 | 67.01 | 37.39 |
+| the two strings alone, fold of two words | 67.25 | 69.69 | 37.35 |
+| the two strings alone, `Combine(h1, h2)` | 65.14 | 66.62 | 34.95 |
+| one string alone, fold | 21.18 | 20.35 | 11.05 |
+| one string alone, `Combine(h)` | 21.26 | 19.39 | 10.34 |
+
+(The second x64 run was meant for a Skylake node and landed on the Broadwell one; a node preference is a hint.)
+
+**What it shows.**
+
+- Without the strings the 64-bit stream takes half the time of the 32-bit one on both architectures (11.1 against
+  22.1 ns, 5.3 against 10.7), as §1.1 found for numeric objects.
+- One 12-character string hashes in 21 ns on Broadwell and 10.5 on the N2. **Two of them in one method take 65 to 70
+  and 35 to 37, more than three times one, with the current `Combine` as much as with the fold.** The whole current
+  Customer stream, two strings and fifteen more words, takes less (58 and 25.7) than its two strings alone.
+- Variants that differ only in how sixteen bytes of `Guid` are loaded land 25 ns apart, and removing the `Guid`
+  leaves the slow figure. The same variants are fast or slow on Broadwell and on the N2, whose machine code has
+  nothing in common, so it is not code alignment.
+
+So the cost that moves is how far the two inlined Marvin loops (`string.GetHashCode` inlines into the core on
+.NET 10; each is one serial chain of about 45 to 60 cycles) overlap with each other and with the next call's. In the
+fast variants two strings cost about 1.4 times one; in the slow ones each runs alone and something adds a further
+chain's worth of delay. What decides between the two is **not known**: the disassembly of a slow variant (ARM64 and
+x64) shows two clean loops with no dependency between them and no branch on a hash value. A second diagnostic is
+queued: the string hashes behind a call instead of inlined, the two hashes xored with no stream at all, string
+lengths from 3 to 40, one string with the fields.
+
+**Outcome: unresolved, and it is a property of this benchmark shape rather than of the 64-bit stream.** The
+throughput figure for any object with two or more strings depends on this effect by more than the stream is worth
+either way, so string-holding objects are judged on the latency run and on the downstream scenario suite once a
+candidate is integrated.
 
 ## 2. SIMD sweep
 
