@@ -27,7 +27,7 @@ public sealed class ConsumerTests
     /// <summary>net6.0 and net7.0 are built here but have no installed runtime of their own.</summary>
     private static readonly Dictionary<string, string> RollForward = new() { ["DOTNET_ROLL_FORWARD"] = "Major" };
 
-    public static TheoryData<string> Runnable => new() { "net6.0", "net7.0", "net8.0", "net10.0" };
+    public static TheoryData<string> Runnable => new() { "net6.0", "net7.0", "net8.0", "net10.0", "net11.0" };
 
     public static TheoryData<string> Libraries => new() { "netstandard2.0", "netstandard2.1" };
 

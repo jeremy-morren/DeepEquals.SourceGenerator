@@ -2,6 +2,7 @@
     Times the generated comparers against built-in equality over the shared scenarios, on every runnable platform the
     package claims. Restores the packages from the local feed like a smoke consumer, so it runs after `dotnet pack`:
 
+        dotnet run -c Release -f net11.0
         dotnet run -c Release -f net10.0
         dotnet run -c Release -f net472
 
@@ -13,7 +14,7 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFrameworks>net472;net6.0;net7.0;net8.0;net10.0</TargetFrameworks>
+        <TargetFrameworks>net472;net6.0;net7.0;net8.0;net10.0;net11.0</TargetFrameworks>
         <LangVersion>latest</LangVersion>
         <RootNamespace>DeepEquals.Benchmarks</RootNamespace>
         <PlatformTarget>AnyCPU</PlatformTarget>
