@@ -11,6 +11,13 @@ build on, in particular §2.1 (a 64-bit hash stream that was slower and was remo
 - [4. JIT lab](#4-jit-lab)
 - [5. Oddities](#5-oddities)
 
+**Read section 5 with the others.** It was written last and explains results the earlier sections left unexplained,
+and in doing so it corrects some of their conclusions: the process-to-process spread of 4.3, the row of 4.7 that
+appeared to lose 30%, the reading of `HashCode.AddBytes` at 15 and 16 bytes in 3.8 and 4.9, the two inlined string
+hashes of 1.13, and how far to inline the fold in 1.16. Where an earlier section and section 5 disagree, section 5
+stands; the earlier text is left as it was written. In particular, on the Skylake nodes the speed of a small loop
+depends on where its code lands, so a ratio between two JITs or two builds there can be a ratio of placements.
+
 **How the numbers are taken.** Nothing is timed on the development machine. Every number comes from Azure Batch nodes
 running BenchmarkDotNet in process:
 
@@ -4011,4 +4018,713 @@ what each JIT phase makes of it, the machine code, and where that code lands in 
 same intent compiled to different machine code, which the JIT's own dump explains, and the same machine code running
 at different speeds, which only placement and the processor can explain.
 
-*No findings recorded yet.*
+**Status, 26 December.** Six of the eight explained, two narrowed (5.6, and the 19% of 5.4).
+
+| Oddity | Kind | Outcome |
+|---|---|---|
+| 5.1 The same code at two speeds from process to process (4.3) | same code, different time, and in two rows different code | **explained**, three separate mechanisms: on Skylake the microcode mitigation for the jump erratum, which a method's 32-byte alignment meets or misses by where it lands in a 64-byte line; on Broadwell where the GC leaves two byte arrays relative to a 32-byte boundary; and for the `Add` loop of 4.9 a final tier whose machine code differs in every process |
+| 5.2 The row that loses 30% under the promotion patch (4.7) | same code, different time | **explained**: the two loops run at the same speed at every address; one JIT's method landed at 0 and the other's at 32 in a 64-byte line |
+| 5.3 A decimal through a getter faster than one read in place (4.7) | different code | **explained**: taking a field's address on an object that may be null costs an explicit null check, a load of the object's first word; reading the field's value does not |
+| 5.4 `HashCode.AddBytes` at 15 and 16 bytes (3.8, 4.9) | different code | **explained** for the five calls (the inliner weighs each call site by how often the profile saw it per call of the method, with a threshold at 0.31; "Synthesized PGO" is a label, not the cause); **narrowed** for the 19% (not a property of the change) |
+| 5.5 .NET 11 no longer inlines Marvin (2.8) | different code | **explained**: `Marvin.ComputeHash32` carries `NoInlining` since dotnet/runtime#118851; deliberate, still so on the .NET 12 daily |
+| 5.6 Inlining a 12- or 16-word fold (1.16) | different code | **narrowed**: it is the runtime, not the processor (.NET 11's inlined fold lost its lead on Skylake too); the bodies are identical across processes and their placement does not predict the time; why six `mul`s inline are slower than the same six behind a call is not established |
+| 5.7 Two inlined string hashes on .NET 10 (1.13, 1.14) | different code | **explained**: the inliner's budget runs out inside the second copy of Marvin, three `Block(ref p0, ref p1)` calls stay calls, and the second hash's state lives on the stack; a method that is only two hashes fits the budget and costs two |
+| 5.8 A comparer warmed on long lists (2.10b) | different code | **explained**: the indexer call sites have an empty class histogram when the final tier is compiled, and the final tier is final; a loop in its own method is immune |
+
+5.9 collects the rules that follow for the generated code and for measuring here.
+
+**What this section built** (in `D:\repos\deep-equals\scratch\odd`; nothing in the lab's folders was changed):
+
+- `Probe\`: the lab's kernels with a recorder (`Rec.cs`). An in-process `EventListener` on the runtime's own event source
+  takes every `MethodLoadVerbose` event, so each compilation of each method is known with its address, size and
+  tier; at the end of a benchmark the final code bytes of the methods of interest and the addresses of the
+  benchmark's arrays are printed. `tools\rec.py` disassembles the bytes, masks what legitimately differs between
+  processes (addresses, seeds) and hashes the rest, which answers "is it the same machine code" per process.
+- `Probe.dll --place Class.Method`: the placement experiment. It takes a method's final-tier code, copies it into
+  executable memory at each of 64 consecutive byte offsets, re-points the references that leave the method (calls,
+  RIP-relative data), checks the copy returns the same value and times it through a function pointer. Same bytes,
+  same data, same process; only the address changes. Each offset is timed five times for 8 ms, the fastest is
+  kept, and the whole sweep is done twice. For every offset it also lists the jumps that cross a 32-byte boundary
+  or end on one.
+- `Hook\OddHook.dll`: the same recorder as a startup hook (`DOTNET_STARTUP_HOOKS`), for probes built elsewhere.
+
+A caution found on the way: **the recorder changes what it observes.** Its string formatting calls
+`SpanHelpers.SequenceEqual` on short spans while that method is being profiled, and with it running the
+`BlockEquals` kernel of 4.3 came out in three different final-tier forms on Skylake (119, 270 and 321 ns), the
+slow ones with the 32-byte compare loop laid out as cold code. Without the recorder (`ODD_REC=0`, eight processes
+on two Skylake nodes, job `deq-odd-rec2`) it is 128 to 133 ns every time. The other rows below were checked
+against the lab's unrecorded numbers and agree with them.
+
+### 5.1 The same code at two speeds from process to process
+
+**What was recorded.** 4.3's `Null` class, .NET 12 daily (`12.0.0-alpha.1.26624.101`), eight processes with
+default tiering on each of three nodes, with four processes each of `DOTNET_TieredCompilation=0` and
+`DOTNET_TieredPGO=0` between them (job `deq-odd-rec1`). For every benchmark the final-tier code of the benchmark
+method was captured. The first process of every task is discarded: on all three nodes it shows two or three
+benchmarks at 1.5 times their later value with a spread of 5 to 30% inside the run (`ScalarHash` 9,363, 8,741 and
+9,214 ns against 5,400 to 5,800), which is the node still settling after the payload was unpacked.
+
+**The final-tier code is the same in every process** for `StructCompares` (155 bytes), `ScalarHash` (551) and
+`DictionaryLookups` (806, with `FindValue` inlined): one normalized hash each over 21 processes. It is the final
+tier in each (`Tier1`, compiled once, nothing recompiled during the measurement). What differs is the address:
+the JIT asks for 32-byte alignment for a method that contains a loop (`emitter::emitEndCodeGen`: optimized code,
+more than 16 bytes, `fgHasLoops`), so the method starts at 0 or at 32 in a 64-byte line, and with tiering the
+background compilations finish in a different order in each process, so which of the two it gets varies.
+Nanoseconds per call, Xeon Platinum 8171M, every process shown, grouped by where the method started:
+
+| Benchmark | Node | method at 0 mod 64 | method at 32 mod 64 |
+|---|---|---|---|
+| `StructCompares` | 1 | 627.6, 627.4, 633.2, 627.6, 628.2, 627.2 | 473.9, 473.8 |
+| | 2 | 623.3, 623.1, 617.4, 623.6, 622.2 | 471.4, 467.7 |
+| `ScalarHash` | 1 | 5,395, 5,461, 5,387, 5,418 | 5,838, 5,800, 5,804 |
+| | 2 | 5,465, 5,407 (and one at 6,784) | 5,771, 5,781, 5,742, 5,789 |
+| `DictionaryLookups` | 1 | 5,785, 5,485 | 4,875, 4,928, 4,870, 4,849, 4,879 |
+| | 2 | 5,404, 5,471, 5,410, 5,390, 5,701, 5,422 | 4,855 |
+| `StructCompares`, `TieredPGO=0` (153 bytes) | 1 and 2 | 729.9, 730.8, 730.5, 726.3, 722.5 | 514.4, 509.7, 508.6 |
+| `StructCompares`, `TieredCompilation=0` | 1 and 2 | none | 514.4, 514.3, 513.7, 514.8, 505.2, 509.8, 508.9, 508.5 |
+
+Not one process is on the wrong side. These are 4.3's pairs: 616 or 462, 5,270 or 5,670, 4,700 or 5,400. Without
+tiering every method is compiled in the same order in every process, so the phase is the same each time (the last
+row), which is why 4.3's addendum saw the spread vanish with `TieredCompilation=0`: the coin is still there, it
+just always lands the same way, and it lands differently for a JIT that emits one method a few bytes longer.
+
+**Controlling it.** `Probe.dll --place` on the same nodes, two processes, two passes each, final-tier code of
+`StructCompares`. The loop is offsets `+019` to `+06b`; `F` marks a jump fused with the compare before it:
+
+```asm
++019  lea r10d,[rdx-1]            ; loop head
++01d  cmp r10d,r8d                ; bounds check: 3 bytes, ends at +01f
++020  jae +095              F     ; 2 bytes, starts at +020
++022  lea r10,[r10+r10*2]
++026  lea r10,[rax+r10*8+10h]
++02b  vmovsd xmm0,[r10]
++030  vmovsd xmm1,[r10+8]
++036  vmovsd xmm2,[r10+10h]
++03c  lea r10,[rdx+rdx*2]
++040  lea r10,[rax+r10*8+10h]
++045  vmovsd xmm3,[r10]
++04a  vmovsd xmm4,[r10+8]
++050  vmovsd xmm5,[r10+10h]
++056  vmovq r10,xmm0
++05b  vmovq r9,xmm3
++060  cmp r10,r9
++063  je +073               F     ; not taken with this data
++065  inc edx
++067  cmp r8d,edx
++06a  jg +019               F     ; back edge
+```
+
+Nanoseconds per call by the offset of the method's first byte in a 64-byte line; the four runs of each offset
+agree to 0.5% except three single outliers. "Touches" is which of the loop's three jumps crosses a 32-byte
+boundary or ends on one at that offset:
+
+| Offsets | Touches | ns |
+|---|---|---|
+| 3 to 19, 25, 26, 35 to 51, 57, 58 (41 of 64) | none in the loop | **446 to 450** |
+| 22, 29, 32 | one, compare and jump split exactly at a 64-byte boundary | 472 to 479 |
+| 52 | back edge ends on a boundary | 523 |
+| 0, 30, 31, 53 to 56, 59 to 63 | one or two | **625 to 627** |
+| 1, 2, 20, 21, 23, 24, 27, 28, 33, 34 | one | **726 to 729** |
+
+The original method, where the JIT put it, timed in the same harness: 626 and 628 at 0 mod 64. So the speed is a
+function of the address alone, it can be produced at will, and the loop has one true speed, 447 ns, which
+**neither of the two addresses the JIT can give it reaches**: with the method 32-byte aligned the bounds-check
+pair always straddles `+020`.
+
+**Mechanism, Skylake.** These are the conditions of Intel's jump-conditional-code erratum mitigation
+("Mitigations for Jump Conditional Code Erratum", Intel, November 2019): after the microcode update, a jump, or a
+compare-and-jump pair that the decoder fuses, that crosses a 32-byte boundary or ends on one is not kept in the
+decoded-instruction cache, and the code around it goes through the legacy decoders on every pass. Every slow
+offset in the table has such a jump in the loop and no fast one does (41 clean offsets against 23). The
+difference between the JIT's two placements follows from a second documented rule, that a compare and a jump are
+not fused when the compare ends on the last byte of a cache line and the jump starts the next (Intel 64 and IA-32
+Architectures Optimization Reference Manual, macro-fusion): at 32 mod 64 the boundary at `+020` is a line
+boundary, the pair is not fused, the two-byte `jae` lies wholly inside the next 32 bytes and is not affected, and
+the loop pays one more micro-operation an iteration (473 against 447: 0.10 ns, a quarter of a cycle at 2.6 GHz,
+which is one micro-operation at four a cycle). At 0 mod 64 the same boundary is in the middle of a line, the pair
+fuses, the fused jump crosses it, and the loop leaves the cache (626). Offsets 22 and 29, where the back edge and
+the `je` are split the same way at a line boundary, show the same small cost, and offset 61, the same split in
+mid-line, shows the large one. Why the large cost is 1.8 cycles an iteration at some offsets and 2.8 at others
+(626 or 727) was not resolved: it needs the counters for micro-operations delivered by each decoder path, which
+these nodes do not expose.
+
+**Broadwell is not affected by that**, and shows it: `StructCompares` reads 486 to 509 at either phase in eight
+processes, and the sweep over 64 offsets has no structure beyond that node's noise (it was the noisier node on
+the day: 5 to 10% inside a run). What 4.3 saw there, `BlockEquals` at 157 or 197, is a different thing with the
+same face. The code hash is again the same, the code phase does not predict the time, and the data does. The two
+4,096-byte arrays are allocated one after the other, 4,120 bytes apart, so their data pointers are 24 apart
+modulo 32 and at most one of them can be 32-byte aligned; the GC then moves them (BenchmarkDotNet forces
+collections between iterations; the addresses at the end of the benchmark differ from those at setup in most
+processes). Xeon E5-2673 v4, .NET 12 daily, `BlockEquals`, with the arrays' data addresses modulo 32 at the end of
+the run:
+
+| One array at 0 mod 32 | Neither |
+|---|---|
+| 128.8, 131.0, 134.7, 124.5 (default tiering); 134.8, 146.8, 126.0, 135.2, 139.8 (no tiering or no PGO) | 170.8, 174.7; 171.2, 174.3, 171.4 |
+
+Fourteen processes, none on the wrong side. The loop compares 32 bytes at a time with unaligned loads; when
+neither pointer is 32-byte aligned both streams have a load that crosses a cache line every 64 bytes, and when
+one is aligned only the other does. On Skylake, where the loads are the same width, the same split shows nothing
+(118 to 123 in eight processes with all four alignments present).
+
+**The `Add` loop of 4.9 (1,560, 1,880, 2,240 or 2,860 ns) is the other kind.** Sixteen processes on two Skylake
+nodes (job `deq-odd-rec2`) gave sixteen different final-tier bodies for `AddLoop1000`, 576 to 610 bytes, and
+times from 1,559 to 3,049 ns; the one body that occurred twice (591 bytes) ran at 3,049 and 3,028. On Broadwell
+eight processes gave six bodies and 2,093 to 2,595. The method is a four-way state machine (`Add(int)` inlined
+into a loop), its tier-0 code is left through on-stack replacement, and the edge counts the final tier reads are
+whatever the instrumented code had counted when the background compiler took its snapshot; the block order
+follows them. So that row is not placement: it is a different program each time, each then meeting the 32-byte
+rule in its own way, and no number of rounds makes it a control.
+
+**Does the JIT have a mitigation?** No. Loop alignment (`DOTNET_JitAlignLoops`, adaptive, on by default) pads
+some hot loop heads to a 32-byte boundary and knows nothing about jumps; for the loops of 5.2 it emitted
+`align [0 bytes]` and `align [1 bytes]`.
+The one piece of code that mentions the erratum (`emitter::emitCalculatePaddingForLoopAlignment`,
+`compJitAlignLoopForJcc`) is compiled only into Debug and Checked builds, applies only to non-adaptive alignment and nudges
+the loop head by one byte. Checked JITs can show the affected jumps (`DOTNET_JitDisasmWithAlignmentBoundaries=1`
+prints `jcc erratum` at each), which is how 5.2 was first seen. Upstream:
+[dotnet/announcements#153](https://github.com/dotnet/announcements/issues/153) (2020: an effect on
+micro-benchmarks, none found on the applications tested, no mitigation planned) and
+[dotnet/runtime#93243](https://github.com/dotnet/runtime/issues/93243) (a JIT mode that pads jumps away from the
+boundaries, proposed in 2023 "primarily to aid developers analyzing the performance impact of JIT changes"; open,
+milestone Future, no pull request).
+
+**What follows.**
+
+- *For the lab.* On the Skylake nodes a ratio between two JITs for a loop is a ratio between two placements
+  unless shown otherwise, with or without tiering, however many rounds agree: 4.3's addendum, 4.7's lost row
+  (5.2) and 4.11's `SumMulx` and `Rdx3Arg` rows are this. The remedy is not more rounds but removing the address
+  from the comparison: `Probe.dll --place` gives each variant's time at all 64 offsets in under ten seconds a
+  method, and the fair figures are the fastest offset and the spread. The Broadwell node has no such effect for
+  scalar loops and is the better judge of x64 code quality, provided vector loops are given aligned data; the N2
+  has neither.
+- *For reading the earlier sections.* A Skylake difference of up to 40% between two spellings of a small loop,
+  measured once each, can be this and nothing else. 1.3's `Dictionary<SkuId,int>` (378 to 452) and 2.10b's hash
+  rows (527 against 443, 1,880 against 1,539), which those sections already set aside as spread, have this
+  signature (branchy loops, default tiering, Skylake only); they were not re-run under the recorder.
+- *As a JIT candidate.* The loss is real for users on Skylake-family processors (Skylake through Cascade Lake
+  and the client parts of those years) and the JIT's own alignment makes it a coin toss; but it is known
+  upstream and parked. What this adds is a measured case where 32-byte method alignment guarantees a penalized
+  bounds check in a loop, and a tool that separates the effect.
+
+A detail of the Broadwell table: it holds the processes that share one body of `BlockEquals` (425 bytes, six
+with default tiering) and the eight without tiering or without PGO (87 bytes, the compare out of line). Two
+default-tiering processes had a third body and are left out.
+
+### 5.2 The row that loses 30% under the promotion patch (4.7)
+
+**Kind: the same loop at two addresses.** The fold-only JIT and the fold-and-promotion JIT emit, for
+`Decimal_Getter_FieldWidths`, loops of the same length with every instruction at the same offset; they differ in
+two address forms and nothing else. From the Checked JITs with `DOTNET_JitDisasmWithAlignmentBoundaries=1`, which
+marks the problem itself:
+
+```asm
+                                  ; fold alone                         fold + promotion
+G_M12235_IG04:  ;; offset=0x0033
+       lea      r9, [rax+r8]            ; 4E8D0C00                     lea  r9, [rax+r8+0x08]   ; 4E8D4C0008
+       mov      r11d, dword ptr [r9+0x08]                              mov  r11d, dword ptr [r9]
+       mov      ebx, dword ptr [r9+0x0C]                               mov  ebx, dword ptr [r9+0x04]
+       mov      rsi, qword ptr [r9+0x10]                               mov  rsi, qword ptr [r9+0x08]
+       lea      rdi, [rcx+r8]                                          lea  rdi, [rcx+r8+0x08]
+       mov      ebp, dword ptr [rdi+0x08]                              mov  ebp, dword ptr [rdi]
+       mov      r14d, dword ptr [rdi+0x0C]                             mov  r14d, dword ptr [rdi+0x04]
+       mov      r15, qword ptr [rdi+0x10]                              mov  r15, qword ptr [rdi+0x08]
+       cmp      r11d, ebp
+       jne      SHORT G_M12235_IG06
+G_M12235_IG05:  ;; offset=0x0057
+       cmp      ebx, r14d
+       jne      SHORT G_M12235_IG06
+       cmp      rsi, r15                ; +0x5c
+       jne      SHORT G_M12235_IG06     ; +0x5f, two bytes
+; ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ (jne: 1 ; jcc erratum) 32B boundary ...............................
+       inc      edx
+G_M12235_IG06:  ;; offset=0x0063
+       add      r8, 24
+       dec      r10d
+       jne      SHORT G_M12235_IG04
+```
+
+The third `jne` starts on the last byte before `+060`, so with the method 32-byte aligned it crosses a 32-byte
+boundary in both builds. The base's loop (the two decimals copied through the stack) has no jump near a boundary.
+
+**The experiment.** `Probe.dll --place StructCopy.Decimal_Getter_FieldWidths` under each JIT,
+`DOTNET_TieredCompilation=0` as in 4.7, .NET 12 daily, Xeon Platinum 8171M, job `deq-odd-rec2`. Nanoseconds per
+call; "as placed" is the method where that JIT's runtime put it, timed in the same harness:
+
+| JIT | as placed | at 0 | at 16 | at 32 | at 48 | fastest of 64 offsets | slowest |
+|---|---|---|---|---|---|---|---|
+| base (stack copy) | 677 (at 32 mod 64) | 676 | 678 | 677 | 678 | 676 | 731 |
+| fold | **629** (at 32) | 833 | 423 | 629 | 423 | 422 | 833 |
+| fold + promotion | **833** (at 0) | 833 | 423 | 629 | 423 | 422 | 834 |
+
+A second Skylake node gave 607 and 776 to 808 as placed and the same columns (it was noisier that hour). 4.7's
+figures were 598 to 627 and 819 to 830. **The two patched loops have the same time at every one of the 64
+offsets**, 422 ns where no jump touches a boundary; the promotion JIT emitted some earlier method at a different
+length, this method landed at 0 instead of 32 in its 64-byte line, and of the two penalized placements that one
+is the worse (5.1's mechanism: at 32 the boundary the jump crosses is a line boundary). Without tiering the
+placement repeats in every process, so both of 4.7's tasks agreed to 0.06 and the loss looked like a property of
+the patch.
+
+On the Broadwell node (same job, Xeon E5-2673 v4, which has no such mitigation; noisier, about 8%): base 650 as
+placed (median of 64 offsets 647), fold 422 (404), fold and promotion 466 (451). Both patched loops are a third
+faster than the base at every address there. The promotion form reads 10% behind the fold alone, which is the
+size 4.12 measured on the N2 (247 against 228) and would be the two three-component `lea`s (one port, three
+cycles on these processors, against one cycle for the two-component form); on Skylake at the clean offsets the
+two are equal to 0.1%, so on x64 that part is not resolved from this node's noise.
+
+**Outcome: explained.** The row is placement, not promotion. 4.7's sentence "one row loses 30% with the promotion
+change" should read: no row loses; at an unpenalized address this loop takes 422 ns under either patch against
+677 for the base (0.62), and both JITs' own placements are penalized on Skylake. The promotion change's standing
+as a general change rests on its SuperPMI result, as 4.7 says, and not on this row.
+
+The same table for the other rows of 4.7, same job and node, for the record (as placed, then fastest and
+slowest of 64 offsets):
+
+| Benchmark | base | fold | fold + promotion |
+|---|---|---|---|
+| `Getter`, two words | 582 (581 to 630) | 544 (541 to 632) | 296 (296 to 628) |
+| `ClassGetter`, two words | 960 (956 to 961) | 952 (951 to 954) | 629 (561 to 733) |
+| `ClassGetter`, field widths | 1,203 (1,200 to 1,207) | 674 (665 to 834) | 683 (673 to 835) |
+| class field in place, two words | 928 (923 to 929) | 934 (926 to 936) | 936 (928 to 936) |
+
+The loops that keep their operands in memory (the base columns, and the in-place row) barely move with the
+address: a loop whose time is set by loads and stores has slack for the decoders to hide in. The loops the
+patches free of memory traffic are the ones that expose the front end, and two of them as placed (`ClassGetter`
+two words at 629, where 562 is available at more than half of the offsets; the lost row) sit on a penalized
+address. 4.7's 0.54 and 0.66 are therefore, if anything, understated on this processor.
+
+### 5.3 A decimal through a getter compares faster than one read in place (4.7)
+
+**Kind: different code, and the difference starts in the IL.** The loop bodies of the two benchmarks, as the C#
+compiler emits them (`ilspycmd -il`; the getter is `ldarg.0; ldfld <DecProp>k__BackingField; ret`):
+
+```
+getter (Decimal_ClassGetter_TwoLongs)                 in place (Decimal_ClassField_TwoLongs)
+ldloc.0; ldloc.3; ldelem.ref                           ldloc.0; ldloc.3; ldelem.ref
+callvirt instance valuetype Decimal get_DecProp()      ldflda valuetype Decimal D3Holder::DecField
+stloc.s 4                                              ldloc.1; ldloc.3; ldelem.ref
+ldloca.s 4                                             ldflda valuetype Decimal D3Holder::DecField
+ldloc.1; ldloc.3; ldelem.ref                           call bool DecimalEquals(Decimal&, Decimal&)
+callvirt instance valuetype Decimal get_DecProp()
+stloc.s 5
+ldloca.s 5
+call bool DecimalEquals(Decimal&, Decimal&)
+```
+
+The getter form asks for the field's *value* (`ldfld` inside the inlined getter) and takes the address of a local
+copy. The in-place form asks for the field's *address* on the heap object (`ldflda`). An address can be taken
+without touching memory, so for an object that may be null the JIT has to raise the exception itself. It does so
+in `Morph - Global` (`fgMorphExpandInstanceField`, the Checked JIT's dump of the unpatched base):
+
+```
+Before explicit null check morphing:
+               [000021] ---XG------                         *  FIELD_ADDR byref  Probe.D3Holder:DecField
+               [000020] n--XG------                         \--*  IND       ref
+               [000019] ---XG------                            \--*  INDEX_ADDR byref ref[]
+After adding explicit null check:
+               [000093] -A-XGO-----                         *  COMMA     byref
+               [000089] -A-XGO-----                         +--*  COMMA     void
+               [000086] DA-XG------                         |  +--*  STORE_LCL_VAR ref    V11 tmp6
+               [000088] ---X-O-----                         |  \--*  NULLCHECK byte
+               [000087] -----------                         |     \--*  LCL_VAR   ref    V11 tmp6
+               [000092] -----O-----                         \--*  ADD       byref
+               [000090] -----------                            +--*  LCL_VAR   ref    V11 tmp6
+               [000091] -----------                            \--*  CNS_INT   long   56 Fseq[DecField]
+```
+
+A `NULLCHECK` is emitted as a load of the object's first word. A value read needs none: the read itself faults
+on a null object. The loops, with both of 4.7's patches (the in-place loop is the same under every JIT):
+
+```asm
+; in place: 8 loads an iteration                      ; getter, both patches: 6 loads
+mov  r9, gword ptr [rax+r8]       ; a[i]              mov  r9, gword ptr [rax+r8]
+cmp  dword ptr [r9], r9d          ; null check        add  r9, 72
+add  r9, 56                                           mov  r11, qword ptr [r9]
+mov  r11, gword ptr [rcx+r8]      ; b[i]              mov  rbx, qword ptr [r9+0x08]
+cmp  dword ptr [r11], r11d        ; null check        mov  r9, gword ptr [rcx+r8]
+lea  rbx, [r11+0x38]                                  lea  rsi, [r9+0x48]
+mov  r11, qword ptr [r9]                              mov  rdi, qword ptr [rsi]
+cmp  r11, qword ptr [rbx]                             mov  rbp, qword ptr [rsi+0x08]
+jne  ...                                              cmp  r11, rdi
+mov  r9, qword ptr [r9+0x08]                          jne  ...
+cmp  r9, qword ptr [rbx+0x08]                         cmp  rbx, rbp
+jne  ...                                              jne  ...
+```
+
+Two things follow from the two extra loads. With two load ports the in-place loop cannot go below four cycles
+an iteration and the getter loop three. And the extra loads go to offset 0 of each object while the decimal sits
+at offset 0x38: a second cache line for most objects. The benchmark's 512 objects are 112 bytes each and
+contiguous, 57 KB against a 32 KB first-level cache, so the in-place loop walks every line of them and the
+getter loop about half.
+
+**The experiment that could have refuted it**: the same field, `DecField`, read by value into a local and then
+compared (`decimal x = a[i].DecField, y = b[i].DecField; DecimalEquals(in x, in y)`: `ldfld`, no `ldflda`).
+If the explanation is right this is the getter's loop at the in-place field's offset, and it is (the listing is
+the right-hand column above with 56 for 72). `Probe.dll --place`, promotion JIT, `DOTNET_TieredCompilation=0`,
+nanoseconds per 256 compares, as placed and (fastest of 64 offsets), jobs `deq-odd-rec2` and `deq-odd-rec3`:
+
+| | Skylake, 512 objects | Skylake, one object in every slot | Broadwell, 512 objects | Broadwell, one object |
+|---|---|---|---|---|
+| in place (`ldflda`) | 921 (916) | 446 (444) | 961 (801) | 459 (449) |
+| the same field by value (`ldfld`) | 580 (577) | 628, median of 64 offsets 373 (349) | 663 (580) | 363 (341) |
+| getter | 589 (584) | 527, median 373 (348) | 667 (631) | 401 (380) |
+
+(The two one-object loops on Skylake are 5.1 again: as placed both sit on a penalized address, so the median
+over the offsets is given beside them.)
+
+With every slot holding one object, so that memory is two lines, the times are the load-port bound: 444 ns is
+1.74 ns an iteration against 1.37, a ratio of 1.27 where four cycles against three gives 1.33. The rest of the
+gap with distinct objects (920 against 580) is the second cache line. Under the unpatched base the by-value form
+equals the getter form (985 and 984: both go through the stack copy), and the in-place form is 919, which is
+4.7's control row.
+
+**Outcome: explained.** Reading a struct field of a class in place through its address costs an explicit null
+check that reading its value does not; once the JIT can promote the copy, the value read is the cheaper
+spelling, by a quarter with the data in cache and by a third or more when the objects' first lines are not
+otherwise needed.
+
+**What follows for the generated code.** The rule "read wide members in place" (Future notes §2.2) was right for
+the runtimes it was measured on, where a value read is a copy through the stack, and stays right there: 919
+against 985 on the base. It would invert on a runtime with 4.7's two changes. It also says what the in-place read
+costs today on an object whose header line is cold: the generated core usually has that line in cache already
+(it has read another field or the method table), which is why this did not show downstream; a core that reads
+only one wide field of each element of a collection is the shape that pays. A null check the JIT could fold into
+the following read (it is the same base register, 56 bytes on) is the missed optimization; it was not searched
+for upstream.
+
+### 5.4 `HashCode.AddBytes` at 15 and 16 bytes (3.8, 4.9)
+
+**The five calls.** 3.8 found the shipped `AddBytes` calling the private `Add(int)` from its two short loops where
+a copy of the source inlines it, and attributed that to "Synthesized PGO", a final tier compiled without counts.
+The Checked JIT's dump of the final tier of the real method (`DOTNET_JitDump=AddBytes`,
+`DOTNET_JitDumpTier0=0`, so that the dump does not slow the tiers before it) shows the counts were there:
+
+```
+Have Dynamic PGO: 9 schema records (schema at 000001AB4A5714E0, data at 000001AB4A5715B8)
+Profile summary: 1 runs, 0 block probes, 9 edge probes, 0 class profiles, 0 method profiles, 0 other records
+... adding known edge BB09 -> BB10: weight 1566720      ; the 16-byte loop
+... adding known edge BB12 -> BB13: weight 37672        ; the 4-byte loop
+... adding known edge BB15 -> BB16: weight 30000        ; the byte loop
+... adding known edge BB17 -> BB01: weight 276992       ; calls of the method
+INLINER: pgo source is Dynamic PGO; pgo data is consistent; trusted; sufficient
+```
+
+and the listing's header still says `optimized using Synthesized PGO`. The label is the last value of
+`fgPgoSource`, and every run of profile synthesis after the first repair sets it to "Synthesis"
+(`fgprofilesynthesis.cpp`, "Update pgo info": only the `RepairLikelihoods` option keeps the source); synthesis runs
+again for each inlinee that has no counts of its own. **"Synthesized PGO" on a listing does not mean the method
+had no profile.**
+
+What decides the two call sites is the inliner's profitability estimate, which the same dump prints:
+
+```
+multiplier in methods of struct increased to 3.
+16 ldfld or stfld over arguments which are structs.  Multiplier increased to 4.
+Inline candidate has 4 binary expressions with constants.  Multiplier increased to 6.
+Inline candidate callsite is in a loop.  Multiplier increased to 9.
+Callsite has profile data: 0.136004.  Multiplier limited to 7.84095.
+Caller has 88 locals.  Multiplier decreased to 7.16712.
+calleeNativeSizeEstimate=1516
+callsiteNativeSizeEstimate=115
+Native estimate for function size exceeds threshold for inlining 151.6 > 82.4 (multiplier = 7.16712)
+INLINER: during 'fgInline' result 'failed this call site' reason 'unprofitable inline' ... calling 'System.HashCode:Add(int):this'
+```
+
+"Profile data: 0.136" is the call site's weight over the method's entry weight: this run entered the 4-byte loop
+37,672 times in 276,992 calls. The multiplier is scaled by `0.3 + 4.2 * min(weight, 1)` (9 becomes 40.5 at a
+weight of 1 and 7.84 at 0.136), and the inline is taken when the callee's estimate, 151.6, is at most 11.5 times
+the multiplier. With the 88-locals reduction that needs a weight of **0.31 or more**. So `Add(int)` is inlined
+into a short loop of `AddBytes` exactly when the profile says that loop's body runs at least 0.31 times per call
+of `AddBytes`. A process that hashes mostly spans whose length is a multiple of 16 while the method is
+instrumented does not reach that; one that hashes only 15-byte spans has a weight of 3.
+
+**The experiment**, designed from that number: the real `System.HashCode.AddBytes` called with one 15-byte span
+in every *k* calls and 16-byte spans otherwise, from the first call until the final tier (`Probe.dll --mix k`);
+then the calls in its final code are counted. Each 15-byte call runs the 4-byte loop three times, so the weight
+is 3/k and the threshold falls between k = 9 (0.333) and k = 10 (0.300):
+
+| k | 1 | 4 | 8 | 9 | 10 | 11 | 12 | 16 | 32 |
+|---|---|---|---|---|---|---|---|---|---|
+| .NET 12 daily, shipped CoreLib: calls (bytes) | 3 (743) | 3 (775) | 3 (749) | 3 (749) | 5 (378) | 5 (365) | 5 (378) | 5 (365) | 5 (378) |
+| .NET 12 daily, CoreLib jitted from IL | | | 3 | 3 | 5 | 5 | | | |
+| .NET 11.0.1 | | | 3 | 3 | 5 | 5 | | | |
+| .NET 10.0.16 | | | 3 | 3 | 3 | 5 | | | |
+
+The prediction holds to the unit on .NET 11 and 12, and .NET 10 has the same rule with its threshold one step
+on. A precompiled CoreLib and one jitted from IL behave alike in this experiment; the difference 3.8 saw between
+the real type and its copy is when each starts counting. A jitted method with loops is instrumented from its
+first call (`CORJIT_FLAG_PGO_INSTR_IF_LOOPS`), a precompiled one only after it has been called 30 times and the
+tiering delay has passed, so in a benchmark that warms several lengths in turn the two see different mixes. In
+4.9's class the warm-up cycles through nine benchmarks of which one hashes 15 bytes, and which of them is
+running while the instrumented code is live differs from process to process: in job `deq-odd-rec2` the same
+jitted CoreLib gave three calls in one process and five in the next, on each of three nodes, with and without
+the patch.
+
+What three against five costs, `new HashCode(); AddBytes(15 bytes); ToHashCode()`, the method called through
+the placement harness, nanoseconds, as placed (fastest and slowest of 64 offsets):
+
+| | Skylake node 1 | Skylake node 2 | Broadwell |
+|---|---|---|---|
+| shipped CoreLib, five calls | 34.9 (32.3 to 36.3) | 30.1 (29.8 to 36.0) | 35.3 (31.2 to 37.4) |
+| jitted, unpatched, three calls | 23.2 (21.1 to 27.6) | 22.9 (19.1 to 27.7) | 20.1 (18.7 to 24.0) |
+| jitted, unpatched, five calls | 29.9 (29.7 to 34.9) | 31.2 (30.9 to 35.4) | 36.0 (32.8 to 38.4) |
+| jitted, 4.9's patch, three calls | 22.5 (19.7 to 27.5) | 22.4 (19.3 to 26.7) | 20.7 (19.1 to 22.7) |
+| jitted, 4.9's patch, five calls | 34.9 (32.1 to 35.8) | 34.6 (30.8 to 34.8) | 33.7 (30.3 to 35.8) |
+
+**The 19% at 15 bytes.** Inlining or not is worth 10 to 15 ns here, a third of the time, and it is settled by
+the warm-up, not by the patch. With the call count held equal the patched method is inside the unpatched
+method's own range over the 64 placements on both Skylake nodes, and on Broadwell it is the faster of the two as
+placed. The path 15 bytes take is instruction for instruction the same in both builds; what the patch moves is
+where that path's jumps fall (in one pair of listings the unpatched path has a `ret` ending on a 32-byte
+boundary, and the patched one a compare-and-jump crossing one and a `jmp` ending on one), and the bodies
+themselves differ from process to process with the profile (368 and 376 bytes for the unpatched method in
+consecutive local runs). At 16 bytes the harness shows no loss at all: 11.6 and 12.0 patched against 12.0 and
+12.4 unpatched as placed. 4.9's 15.2 against 12.7 was therefore not in `AddBytes`; the benchmark method around
+it, which inlines the constructor and `ToHashCode`, also has a different body in each process (451 to 484 bytes
+in local runs).
+
+**Outcome.** The five calls: **explained.** The 19 to 20%: **narrowed** to process-level differences in code
+that the change does not touch; not reproduced when the method is isolated. 4.9's conclusion "sticks from 256
+bytes, not as written" should lose its second half: nothing measured here says the change costs short spans
+anything, and the requirement to "leave the paths below 32 bytes as they are" does not follow. 3.8's and 4.10's
+candidate stands and is sharper: `Add(int)` in the two short loops is inlined or not according to the first
+workload the process happens to give `AddBytes`, and stays that way for the life of the process; a change that
+does not depend on the profile (the tail step written out, or `AggressiveInlining` on a private helper used
+only by those two loops) fixes 10 to 15 ns of a 15-byte hash on x64 for the processes that got the unlucky mix.
+It is still so on the .NET 12 daily, and `Probe.dll --mix 10` is the repro.
+
+### 5.5 .NET 11 no longer inlines the string hash into a `Streaming` loop (2.8)
+
+**An attribute.** The Checked JITs' inline trees for the probe's `Streamed` loop (`DOTNET_JitPrintInlinedMethods`),
+.NET 11.0.1 and the .NET 12 daily alike:
+
+```
+Inlines into Probe.HashSpanStr2:Streamed(System.ReadOnlySpan`1[System.String]):int:
+  [INLINED: below ALWAYS_INLINE size] DeepEqualsHashCode:Hash(System.String):int
+    [INLINED: aggressive inline attribute DEVIRT] System.String:GetHashCode():int:this
+      [INLINED: below ALWAYS_INLINE size] System.Marvin:get_DefaultSeed():ulong
+      [FAILED: noinline per IL/cached result] System.Marvin:ComputeHash32(byref,uint,uint,uint):int
+  [INLINED: profitable inline] DeepEqualsHashCode+Streaming:Add(int):this
+```
+
+`Marvin.ComputeHash32(ref byte, uint, uint, uint)` carries `[MethodImpl(MethodImplOptions.NoInlining)]` in the
+source of both (`src/libraries/System.Private.CoreLib/src/System/Marvin.cs`), added by
+[dotnet/runtime#118851](https://github.com/dotnet/runtime/pull/118851), "Mark Marvin.ComputeHash32 as
+noinlining", merged 18 August 2025 and first shipped in .NET 11. Its description: "Recent changes to the JIT's
+inliner may lead to this method but not all of its callees being inlined, which is not good for performance.
+There is not much benefit to be had by inlining this method, so mark it as noinline." It answers a performance
+regression report on `main`
+([#118739](https://github.com/dotnet/runtime/issues/118739)), and the author asked for it to be considered for
+.NET 10; .NET 10.0.16 does not have it (its final-tier `Streamed` is 823 bytes with no call, as 2.8 found, and
+530 to 591 bytes with the call on .NET 11 and on the .NET 12 daily).
+
+**Outcome: explained; not a JIT regression and not a candidate.** No budget, profile or size estimate is
+involved: the method may not be inlined anywhere. The 11 to 29% that the hand-written `Streaming` loop lost is
+the price of the call and of keeping the stream's state across it, which that loop pays and 2.10b's generated
+loop turned out not to depend on. The problem the attribute was written against is the one this repository met
+on .NET 10 and worked around: 5.7.
+
+### 5.6 Inlining a 12- or 16-word fold: gains on Skylake under .NET 10, loses on Broadwell under .NET 11 (1.16)
+
+**The missing combinations**, with the recorder attached as a startup hook to the unchanged `p5` payload, three
+processes each, nanoseconds per hash (job `deq-odd-rec3`). "Called" is `Cand` or `CandNI` where the fold of that
+width is not inlined; "inlined" is `CandAI`:
+
+| | 12 `double`, called | inlined | 24 `int`, called | inlined | 16 `long`, called | inlined |
+|---|---|---|---|---|---|---|
+| Skylake, .NET 10.0.16 (two tasks) | 10.4 to 11.1 | **8.2 to 8.5** (one at 9.9) | 12.4 to 13.5 | 13.9 to 14.0 (one at 16.3) | 14.8 to 15.3 | 12.9 to 13.1 |
+| Skylake, .NET 11.0.1 | 9.5 to 10.6 | **10.1**, 10.1, 10.1 | 11.7 to 15.1 | 14.6 to 16.3 | 13.3 to 13.5 | 12.8 to 12.9 |
+| Broadwell, .NET 11.0.1 | 9.9 to 11.0 | **13.3 to 13.7** | 13.0 to 15.2 | 18.3 to 18.6 | 13.5 to 14.9 | 13.6 to 15.2 |
+
+and for 12 `int` (six words, which `Cand` and `CandAI` both inline, so "called" is `CandNI`): Skylake .NET 10
+6.8 to 7.1 called (one process 10.6) and 6.6 to 6.7 inlined; Skylake .NET 11 5.9 called and 7.1 inlined (one process 6.0);
+Broadwell .NET 11 7.1 to 7.9 and 9.4 to 10.5.
+
+**It is the runtime.** On the same Skylake processor the inlined 12-word fold goes from 20% ahead of the call
+under .NET 10 to level or behind under .NET 11, and the six-word one from 6% ahead to 19% behind; Broadwell
+shows the same direction larger. The recorded code says what changed. Each variant has one final-tier body in
+every process of a runtime (one normalized hash each), and the inlined bodies differ between the runtimes as
+1.16 said: under .NET 10 the fold is `mulx` and `imul` (330 bytes for 12 doubles, twelve multiplies), under
+.NET 11 one `mul` with its implicit `rdx:rax` (285 bytes, six multiplies). Read against 1.16's Broadwell table
+the larger half of the flip is the *called* form getting faster under .NET 11 (12 doubles: 12.8 to 10.5; 12
+ints: 9.2 to 7.8), where the callee now does half the multiplies on a processor with one multiplier port; the
+inlined form did not get that gain (12.3 to 13.5 on Broadwell, 8.3 to 10.1 on Skylake).
+
+**What is ruled out.** Placement of the method: the bodies are identical across processes, and the same body at
+the same phase of a 64-byte line read 6.02 and 7.07 ns for 12 ints in two processes. Stack traffic inside the
+inlined body: there is none; the .NET 11 body for 12 doubles loads all twelve words first, into eleven integer
+registers and `xmm0`, pushes and pops five callee-saved registers, and has six independent `mul`s with nothing
+between them but `xor` from memory, `mov rax, reg` and the running `add`. Tier and profile: `Tier1`, once.
+
+**Not explained.** Why six `mul`s in one straight-line body run slower than the same six behind a call with
+eight words passed through the stack, by up to 3 cycles a hash on Skylake and 6 to 8 on Broadwell, is not
+established. The
+two-level reading of one body (6.02 or 7.07) points at something outside the body that varies per process: the
+benchmark's wrapper methods and the object's and stack's addresses were not recorded in this run. What it would
+take: the placement harness on the two shape methods with the wrapper included, and the same with the object
+and the stack frame moved; neither needs counters.
+
+**Outcome: narrowed.** For the question 1.16 left open ("how far to inline"): under .NET 11 the measured answer
+on both x64 processors is that inlining the fold beyond eight words does not pay for 12 words and pays between
+nothing and 9% for 16, and inlining the six-word fold costs 19 to 30% against a call; under .NET 10 inlining paid at every
+width. The branch inlines up to 16 words on every runtime; that setting is the .NET 10 optimum.
+
+### 5.7 Two inlined string hashes slower than two calls on .NET 10 (1.13, 1.14)
+
+**Kind: different code. The two loops are not the same loop.** 1.13 records the two inlined Marvin loops as
+"instruction for instruction the loop of the standalone method". The first is; the second is not. The final-tier
+listing of the lab's own benchmark method on .NET 10.0.16 (`p4-net10.0.zip`, `--filter '*StrLen.Two'`,
+`DOTNET_JitDisasm=Two`; `StrLen:Two()`, 692 bytes), second hash:
+
+```asm
+G_M000_IG22:                                    ; the second Marvin loop
+       mov      edx, dword ptr [rsp+0x28]       ; p0 lives on the stack
+       add      edx, dword ptr [rsi]
+       mov      dword ptr [rsp+0x28], edx
+       mov      edx, dword ptr [rsi+0x04]
+       mov      eax, dword ptr [rsp+0x28]
+       mov      r8d, dword ptr [rsp+0x20]       ; and so does p1
+       xor      r8d, eax
+       rol      eax, 20
+       ...
+       mov      dword ptr [rsp+0x28], eax
+       mov      dword ptr [rsp+0x20], r8d
+       add      edx, dword ptr [rsp+0x28]
+       mov      dword ptr [rsp+0x28], edx
+       mov      edx, dword ptr [rsp+0x28]
+       mov      eax, dword ptr [rsp+0x20]
+       ...
+       mov      dword ptr [rsp+0x28], edx
+       mov      dword ptr [rsp+0x20], eax
+       add      rsi, 8
+       dec      ecx
+       jne      SHORT G_M000_IG22
+G_M000_IG24:
+       ...
+       lea      rcx, [rsp+0x28]
+       lea      rdx, [rsp+0x20]
+       call     [System.Marvin:Block(byref,byref)]
+G_M000_IG26:
+       ...
+       call     [System.Marvin:Block(byref,byref)]
+       lea      rcx, [rsp+0x28]
+       lea      rdx, [rsp+0x20]
+       call     [System.Marvin:Block(byref,byref)]
+```
+
+The first copy of `Marvin.ComputeHash32` is inlined whole, with `p0` and `p1` in registers. In the second, the two
+`Block(ref p0, ref p1)` calls inside the loop are inlined and the three after it (the 4-to-7-byte step and the
+two closing rounds) are not. The runtime's own events give the reason (`MethodJitInliningFailed`, taken with
+the startup hook, `ODD_INL=Block`), three times, once per call site:
+
+```
+MethodBeingCompiledName=Two InlinerName=Two InlineeName=Block FailAlways=False FailReason=inline exceeds budget
+```
+
+The inliner's budget for the root method ran out part of the way through the second copy. A call that takes
+`ref p0, ref p1` makes both locals address-exposed for the whole method, so they live in memory, and the loop,
+although its own two `Block`s are inlined, loads and stores them around each one: the state passes through a
+store and a reload four times an iteration. That is the "about 14 cycles added to every turn of an 11-cycle
+loop", and it is the same on Skylake and on the N2 because it is decided before code generation.
+
+**The experiment that separates it from "two loops in one method".** A method that is nothing but two inlined
+hashes, `H(o.A) ^ H(o.B)`, stays inside the budget: both copies are inlined whole (660 bytes, no call, checked
+in the listing). .NET 10.0.16, Xeon Platinum 8171M, two processes, nanoseconds (job `deq-odd-rec3`):
+
+| 12 characters | one | two inlined | two called | 40 characters | one | two inlined | two called |
+|---|---|---|---|---|---|---|---|
+| | 17.1, 17.2 | **31.6, 31.5** | 33.8, 34.3 | | 47.4, 47.0 | **92.4, 91.3** | 94.2, 94.4 |
+
+Two inlined hashes cost two, 7% and 3% less than two calls, and over 64 placements the inlined method stays
+between 81 and 91 ns at 40 characters. 1.13's 52 and 152 ns for the same strings are the partial inline.
+
+**Outcome: explained.** It is the problem upstream named in #118739 ("we now inline part of the marvin hash
+computation, but not all. probably better to be all or none here") and closed with the attribute of 5.5; it
+exists in .NET 10 only because that fix was not taken there. 1.13's list of what is "ruled out" should lose "a
+dependency between the loops" as the framing: there is none, but there is a store and reload inside the second.
+The workaround in this repository (the string hash kept out of line below .NET 11) is the right one, and for the
+right reason now: it removes two large inlinees from every core's budget. The general rule is in 5.9.
+
+### 5.8 A comparer warmed on long lists compiles its short-list loop without devirtualization (2.10b)
+
+**The mechanism in the JIT's words.** The generated `Equals_IReadOnlyListOfDouble` (decompiled from
+`after2-net10.0.zip`) is one method: a span path, `if (count >= 128 && DeepEqualsBlocks.TryCopyEquals(...))`,
+then `for (...) if (DoubleBits(x[i]) != DoubleBits(y[i])) return false;`. Its final tier on the .NET 12 daily
+(Checked JIT, `DOTNET_JitDump`, the lab's `spin` driver), at the two `IReadOnlyList<double>.get_Item` call sites,
+IL offsets 230 and 244:
+
+```
+warmed on 16 elements:
+Considering guarded devirtualization at IL offset 230 (0xe6)
+Marking call [000110] as guarded devirtualization candidate; will guess for class System.Collections.ObjectModel.ReadOnlyCollection`1[double]
+
+warmed on 1,000 elements:
+Considering guarded devirtualization at IL offset 230 (0xe6)
+No likely class or method, sorry
+Not guessing; no PGO and no exact classes
+```
+
+The class histogram at a call site is filled by the instrumented tier when the call executes. Warmed on long
+lists the loop never ran, the histograms are empty, and the final tier is compiled once: nothing recompiles a
+method whose assumptions later turn out stale. The two `Count` call sites, which did run, are devirtualized in
+both.
+
+**Can the generated code be written so the profile cannot do this?** Yes: put the indexer loop in a method of
+its own. That method is first compiled when it is first called, instrumented while it runs, and promoted with
+its own histograms, whatever the outer method saw. Repro in the probe (`ProfOrder.Whole`, the generated shape;
+`ProfOrder.Split`, the same with the loop in `Loop(x, y, n)`, both `NoInlining`); the Checked JIT's dump shows
+"Not guessing" for `Whole` and "will guess for class ReadOnlyCollection" for `Loop` when the long lists come
+first. `Probe.dll --proforder long|short` warms both on 1,000-element lists and then 16, or on 16 only, and
+times 16-element compares; nanoseconds per compare, .NET 12 daily, two processes each (job `deq-odd-rec3`):
+
+| First workload | Skylake: loop in the method | loop in its own method | Broadwell: in the method | own method |
+|---|---|---|---|---|
+| long lists, then short | **140.2, 140.3** | 77.1, 77.1 | **141.3, 139.1** | 58.3, 60.3 |
+| short lists only | 72.3, 72.2 | 75.9, 75.9 | 58.0, 56.3 | 58.1, 57.6 |
+
+The method with the loop inside is 1.9 times slower (2.4 on Broadwell) for the rest of the process once it has
+been promoted on long lists; the split form is the same either way and costs one call, 5% on Skylake and
+nothing measurable on Broadwell, against the best case of the other.
+
+**Outcome: explained, with a rule that removes it.** It is still so on the .NET 12 daily and is not a defect to
+report: one final tier per method is the design. For the generator: a per-element loop that relies on
+profile-guided devirtualization (any interface indexer or enumerator walk) should not share a method with a
+fast path that can keep it from running, so emit it as its own method whenever such a path precedes it (the
+copy path of 2.6, the span paths). The other route, lowering the copy threshold so the loop is never needed,
+trades this for the copy's fixed cost on short lists, which 2.6 measured as a loss below 128.
+
+### 5.9 What the oddities have in common, and what to change
+
+Three of the eight (5.4, 5.7, 5.8) and the recorder's own artifact (the introduction to this section) are one
+thing: **a method gets one final compilation, decided by whatever the process did in the first second or so of
+that method's life**, and the decision is invisible afterwards. Which call sites were hot enough to inline
+(5.4), whether the budget ran out before the last callee (5.7), whether a call site had seen a class (5.8),
+whether a library loop was laid out as cold because other callers kept it short (the recorder and
+`SequenceEqual`). Three more (5.1, 5.2, and half of 5.4) are the other thing: **on the Skylake nodes the address
+of a loop is worth up to 60%**, and the JIT picks one of two.
+
+Rules for the generated code:
+
+- A loop that needs devirtualization goes in its own method when a fast path can precede it (5.8).
+- Large inlinees in one core add up against one budget, and the callee that falls off the end may take `ref`
+  locals with it (5.7). A core that inlines two or more big helpers should keep them out of line; the string
+  hash below .NET 11 is the known case, and any helper that takes `ref` to a caller's local is the dangerous
+  kind.
+- Under 4.7's patches, read a struct field of a class by value, not by address (5.3); on today's runtimes keep
+  reading in place.
+
+Rules for measuring here:
+
+- Discard the first process of a task.
+- For a JIT A/B on Skylake, compare with `--place` (fastest offset and range), not as placed; or measure on the
+  Broadwell node or the N2. With `DOTNET_TieredCompilation=0` a placement repeats in every round and looks like a
+  property of the JIT.
+- Before reading a difference between two processes, check that the final-tier bodies are the same (the recorder
+  prints a hash). For `AddLoop1000`-like methods they never are.
+- One benchmark class warms one profile. A method shared by several benchmarks of a class gets the mix of all
+  of them, in an order that varies; put a method whose inlining or layout is the subject in a class of its own,
+  or drive it with a fixed mix from its first call (`--mix`).
+- The Broadwell node needs aligned data for vector kernels (allocate pinned, check the address) and was noisier
+  than the Skylake nodes on the day (5 to 10% inside a run); the lab's 1 to 3% did not hold there.
+- `Synthesized PGO` in a listing header is not evidence about the profile; the dump's `Have Dynamic PGO` line
+  is.
