@@ -39,10 +39,42 @@ public static class DeepEqualsBlocks
 
     // ----- Equality ---------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// At most this many bytes go to one memory compare or one hash call. A span holds up to <see cref="int.MaxValue"/>
+    /// elements, so its bytes can pass what a span of bytes can hold; a longer block is taken in pieces of this size.
+    /// </summary>
+    internal const int MaxBlockBytes = 1 << 30;
+
     /// <summary>Bitwise equality of two sequences: equal lengths and equal bytes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool BlockEquals<T>(ReadOnlySpan<T> x, ReadOnlySpan<T> y) where T : unmanaged =>
-        MemoryMarshal.AsBytes(x).SequenceEqual(MemoryMarshal.AsBytes(y));
+        BlockEquals(x, y, MaxBlockBytes);
+
+    /// <summary><see cref="BlockEquals{T}(ReadOnlySpan{T}, ReadOnlySpan{T})"/> with the piece size given, so tests reach the long path without 2 GB of data.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool BlockEquals<T>(ReadOnlySpan<T> x, ReadOnlySpan<T> y, int maxBytes) where T : unmanaged
+    {
+        if (x.Length != y.Length)
+            return false;
+
+        return x.Length <= maxBytes / Unsafe.SizeOf<T>()
+            ? MemoryMarshal.AsBytes(x).SequenceEqual(MemoryMarshal.AsBytes(y))
+            : LongBlockEquals(x, y, Math.Max(maxBytes / Unsafe.SizeOf<T>(), 1));
+    }
+
+    private static bool LongBlockEquals<T>(ReadOnlySpan<T> x, ReadOnlySpan<T> y, int elementsPerPiece) where T : unmanaged
+    {
+        while (x.Length > elementsPerPiece)
+        {
+            if (!MemoryMarshal.AsBytes(x.Slice(0, elementsPerPiece)).SequenceEqual(MemoryMarshal.AsBytes(y.Slice(0, elementsPerPiece))))
+                return false;
+
+            x = x.Slice(elementsPerPiece);
+            y = y.Slice(elementsPerPiece);
+        }
+
+        return MemoryMarshal.AsBytes(x).SequenceEqual(MemoryMarshal.AsBytes(y));
+    }
 
     /// <summary>At least this many elements before two lists without spans are copied to be compared.</summary>
     public const int CopyEqualsMinimumCount = 128;
@@ -102,14 +134,42 @@ public static class DeepEqualsBlocks
     /// <summary>Seeded XxHash3 of a byte block, both halves folded to 32 bits; never 0.</summary>
     public static int HashBytes(ReadOnlySpan<byte> bytes)
     {
-        var hash = XxHash3.HashToUInt64(bytes, s_seed);
-        var folded = unchecked((int)(hash ^ (hash >> 32)));
-        return folded == 0 ? 1 : folded;
+        return Fold(XxHash3.HashToUInt64(bytes, s_seed));
     }
 
     /// <summary>The hash of a span of bit-block elements.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int HashBlock<T>(ReadOnlySpan<T> items) where T : unmanaged => HashBytes(MemoryMarshal.AsBytes(items));
+    public static int HashBlock<T>(ReadOnlySpan<T> items) where T : unmanaged => HashBlock(items, MaxBlockBytes);
+
+    /// <summary><see cref="HashBlock{T}(ReadOnlySpan{T})"/> with the piece size given, so tests reach the long path without 2 GB of data.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int HashBlock<T>(ReadOnlySpan<T> items, int maxBytes) where T : unmanaged =>
+        items.Length <= maxBytes / Unsafe.SizeOf<T>()
+            ? HashBytes(MemoryMarshal.AsBytes(items))
+            : LongHashBlock(items, Math.Max(maxBytes / Unsafe.SizeOf<T>(), 1));
+
+    /// <summary>
+    /// The same hash for a block longer than one span of bytes can hold: the streaming form of XxHash3 fed piece by
+    /// piece, which returns what the one-shot form returns over the same bytes.
+    /// </summary>
+    private static int LongHashBlock<T>(ReadOnlySpan<T> items, int elementsPerPiece) where T : unmanaged
+    {
+        var stream = new XxHash3(s_seed);
+        while (items.Length > elementsPerPiece)
+        {
+            stream.Append(MemoryMarshal.AsBytes(items.Slice(0, elementsPerPiece)));
+            items = items.Slice(elementsPerPiece);
+        }
+
+        stream.Append(MemoryMarshal.AsBytes(items));
+        return Fold(stream.GetCurrentHashAsUInt64());
+    }
+
+    private static int Fold(ulong hash)
+    {
+        var folded = unchecked((int)(hash ^ (hash >> 32)));
+        return folded == 0 ? 1 : folded;
+    }
 
     /// <summary>
     /// The hash of a read-only list of bit-block elements: its span when it has one; otherwise one bulk copy when it is

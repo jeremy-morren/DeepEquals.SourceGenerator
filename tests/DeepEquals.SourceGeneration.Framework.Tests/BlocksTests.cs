@@ -207,6 +207,48 @@ public sealed class BlocksTests : IDisposable
     }
 
     [Fact]
+    public void A_block_longer_than_one_piece_compares_and_hashes_like_a_short_one()
+    {
+        // The public methods take pieces of 2^30 bytes, which only a sequence above 2 GB of data would pass. The
+        // internal overloads take the piece size, so a few hundred bytes cross it many times, at sizes that do and do
+        // not divide the block and an element size that does not divide the piece.
+        DeepEqualsBlocks.Seed = 12345;
+        var random = new Random(7);
+        foreach (var length in new[] { 0, 1, 7, 8, 9, 63, 64, 65, 300 })
+        {
+            var doubles = Enumerable.Range(0, length).Select(_ => random.NextDouble()).ToArray();
+            var guids = Enumerable.Range(0, length).Select(_ => Guid.NewGuid()).ToArray();
+            var triples = Enumerable.Range(0, length).Select(i => (i, i * 2, i * 3)).ToArray();
+            foreach (var pieceBytes in new[] { 1, 8, 20, 64, 100, 1024, int.MaxValue })
+            {
+                DeepEqualsBlocks.HashBlock<double>(doubles, pieceBytes).Should().Be(DeepEqualsBlocks.HashBlock<double>(doubles), $"{length} doubles in pieces of {pieceBytes} bytes");
+                DeepEqualsBlocks.HashBlock<Guid>(guids, pieceBytes).Should().Be(DeepEqualsBlocks.HashBlock<Guid>(guids));
+                DeepEqualsBlocks.HashBlock<(int, int, int)>(triples, pieceBytes).Should().Be(DeepEqualsBlocks.HashBlock<(int, int, int)>(triples), "twelve-byte elements");
+
+                DeepEqualsBlocks.BlockEquals<double>(doubles, (double[])doubles.Clone(), pieceBytes).Should().BeTrue();
+                DeepEqualsBlocks.BlockEquals<(int, int, int)>(triples, ((int, int, int)[])triples.Clone(), pieceBytes).Should().BeTrue();
+                for (var at = 0; at < length; at += Math.Max(1, length / 5))
+                {
+                    var other = (double[])doubles.Clone();
+                    other[at] = -other[at] - 1;
+                    DeepEqualsBlocks.BlockEquals<double>(doubles, other, pieceBytes).Should().BeFalse($"element {at} of {length} differs, pieces of {pieceBytes} bytes");
+                }
+
+                if (length > 0)
+                {
+                    var last = (double[])doubles.Clone();
+                    last[length - 1] = -last[length - 1] - 1;
+                    DeepEqualsBlocks.BlockEquals<double>(doubles, last, pieceBytes).Should().BeFalse("the last piece is compared");
+                    DeepEqualsBlocks.BlockEquals<double>(doubles, doubles.Take(length - 1).ToArray(), pieceBytes).Should().BeFalse("lengths differ");
+                }
+            }
+        }
+
+        DeepEqualsBlocks.HashBlock<double>(ReadOnlySpan<double>.Empty, 1).Should().NotBe(0, "an empty block never hashes like null");
+        (DeepEqualsBlocks.MaxBlockBytes / 16 * 16L).Should().BeLessThanOrEqualTo(int.MaxValue, "a piece of the widest leaf fits a span of bytes");
+    }
+
+    [Fact]
     public void BlockEquals_is_bitwise()
     {
         DeepEqualsBlocks.BlockEquals<double>(new[] { 1.0, 2.0 }, new[] { 1.0, 2.0 }).Should().BeTrue();
