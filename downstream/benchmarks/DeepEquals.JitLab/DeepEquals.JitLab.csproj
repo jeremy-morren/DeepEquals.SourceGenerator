@@ -1,0 +1,26 @@
+<!--
+    Drives every shared scenario through the generated comparers and the built-in equality with no benchmark harness,
+    for work on the JIT itself: a correctness run on a patched runtime, and a way to get the JIT's listing of the
+    generated methods (DOTNET_JitDisasm) at full optimization or at their final tier. Nothing here is timed.
+
+        dotnet run -c Release                       every scenario once per round, default rounds
+        DeepEquals.JitLab.dll check                 one pass; exit code 1 if a scenario's results are wrong
+        DeepEquals.JitLab.dll spin 40               40 rounds with pauses, so tiered code reaches its final tier
+
+    Restores the packages from the local feed like the benchmarks, so it runs after `dotnet pack`.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <RootNamespace>DeepEquals.JitLab</RootNamespace>
+        <PlatformTarget>AnyCPU</PlatformTarget>
+        <NoWarn>$(NoWarn);CS8632</NoWarn>
+        <RollForward>LatestMajor</RollForward>
+    </PropertyGroup>
+
+    <Import Project="../../models/Models.props" />
+
+</Project>
