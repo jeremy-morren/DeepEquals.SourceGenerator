@@ -525,9 +525,9 @@ analysis; the generator tests compile every generated file that way and fail on 
 ## 6. Packages
 
 - **System.IO.Hashing is chosen per framework asset**: the newest release that builds without a warning on every runtime
-  that asset serves. 11.0.1 on net11.0; 10.0.12 on net10.0, net8.0 and netstandard2.0 (.NET Framework 4.6.2 and later);
-  8.0.0 on net6.0, because 9.x and 10.x warn on net6.0 and net7.0. 11.x supports net10.0 and later, so it warns on the
-  net8.0 and net9.0 runtimes the net8.0 asset serves.
+  that asset serves. 11.0.1 on net11.0, net10.0 and netstandard2.0 (.NET Framework 4.6.2 and later); 10.0.12 on net8.0,
+  because 11.x supports net10.0 and later and so warns on the net8.0 and net9.0 runtimes that asset serves; 8.0.0 on
+  net6.0, because 9.x and 10.x warn on net6.0 and net7.0.
 - **The netstandard2.1 and net5.0 assets have no block helpers**: every System.IO.Hashing release warns on the netcoreapp3.x
   and net5.0 runtimes they serve. The generator probes `HasFrameworkBlocks`, a target-framework capability.
 - **System.Memory 4.6.3 is pinned on netstandard2.0**, so .NET Framework consumers get `ReadOnlySpan<T>` and the span
