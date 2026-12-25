@@ -133,6 +133,97 @@ public sealed class BitBlockTests
         }
     }
 
+    [Theory]
+    [InlineData("System.Numerics.Vector2", "Vector2", 8)]
+    [InlineData("System.Numerics.Vector3", "Vector3", 12)]
+    [InlineData("System.Numerics.Vector4", "Vector4", 16)]
+    [InlineData("System.Numerics.Quaternion", "Quaternion", 16)]
+    [InlineData("System.Numerics.Plane", "Plane", 16)]
+    [InlineData("System.Numerics.Matrix3x2", "Matrix3x2", 24)]
+    [InlineData("System.Numerics.Matrix4x4", "Matrix4x4", 64)]
+    [InlineData("System.Numerics.Complex", "Complex", 16)]
+    [InlineData("System.Drawing.PointF", "PointF", 8)]
+    [InlineData("System.Drawing.SizeF", "SizeF", 8)]
+    [InlineData("System.Drawing.RectangleF", "RectangleF", 16)]
+    public void Float_aggregates_are_bit_blocks_under_a_size_flag(string type, string shortName, int size)
+    {
+        var run = Clean($$"""
+                                         public sealed class Holder { public {{type}}[]? Items; }
+                                         [GenerateDeepEquals(typeof(Holder))]
+                                         public partial class Ctx : DeepEqualsContextBase { }
+                                         """);
+
+        // The layout belongs to the runtime, so the byte path runs under a size check and the component loop stays behind it.
+        var core = SpanCore(run.GeneratedSource, shortName);
+        core.Should().Contain($"if ({shortName}_IsBitBlock)").And.Contain($"_DeqBlocks.BlockEquals<global::{type}>(xs, ys)");
+        core.Should().Contain("for (int i = 0;", "the component loop stays behind the flag");
+        run.GeneratedSource.Should().Contain($"private static readonly bool {shortName}_IsBitBlock = _DeqBlocks.HasSize<global::{type}>({size});");
+        run.GeneratedSource.Should().Contain($"_DeqBlocks.HashBlock<global::{type}>(o)");
+    }
+
+    [Fact]
+    public void A_struct_of_float_aggregates_is_a_bit_block_and_checks_their_sizes()
+    {
+        var run = Clean("""
+                                       public struct Sphere { public System.Numerics.Vector3 Centre; public float Radius; }
+                                       public struct Skewed { public System.Numerics.Vector3 Centre; public double Radius; }
+                                       public sealed class Holder { public Sphere[]? Spheres; public Skewed[]? Skewed; }
+                                       [GenerateDeepEquals(typeof(Holder))]
+                                       public partial class Ctx : DeepEqualsContextBase { }
+                                       """);
+
+        run.GeneratedSource.Should().Contain("HasSize<global::Tests.Sphere>(16) && _DeqBlocks.HasSize<global::System.Numerics.Vector3>(12)");
+        run.GeneratedSource.Should().NotContain("Skewed_IsBitBlock", "the double would be padded to its alignment");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Float_aggregate_sequences_are_bitwise_in_every_container_shape(bool frameworkBlocks)
+    {
+        var run = Clean($$"""
+                                         public sealed class Holder
+                                         {
+                                             public System.Numerics.Vector3[]? Array; public IReadOnlyList<System.Numerics.Vector3>? List;
+                                             public IEnumerable<System.Numerics.Matrix4x4>? Sequence;
+                                         }
+                                         [GenerateDeepEquals(typeof(Holder))]
+                                         public partial class Ctx : DeepEqualsContextBase { }
+                                         """, frameworkBlocks);
+
+        var arrays = run.Comparer("Ctx", "ArrayOfVector3");
+        System.Numerics.Vector3[] V(params float[] x) => x.Select(f => new System.Numerics.Vector3(f, 1f, 2f)).ToArray();
+        run.Equals(arrays, V(0f, 3f), V(0f, 3f)).Should().BeTrue();
+        run.Equals(arrays, V(0f, 3f), V(-0f, 3f)).Should().BeFalse("the sign of zero is a bit");
+        run.Equals(arrays, V(float.NaN), V(float.NaN)).Should().BeTrue("the same NaN payload is the same bits");
+        run.Equals(arrays, V(float.NaN), V(BitConverter.Int32BitsToSingle(0x7FC00001))).Should().BeFalse("NaN payloads differ");
+        run.Equals(arrays, V(1f, 2f), V(1f)).Should().BeFalse();
+        run.Equals(arrays, new[] { new System.Numerics.Vector3(1f, 1f, 2f) }, new[] { new System.Numerics.Vector3(1f, 1f, 3f) }).Should().BeFalse("the last component is compared");
+        run.Hash(arrays, V()).Should().NotBe(0, "an empty array never hashes like null");
+
+        var vectors = V(1f, -0f, float.NaN, 7.5f);
+        var lists = run.Comparer("Ctx", "IReadOnlyListOfVector3");
+        object[] vectorShapes = [vectors, vectors.ToList(), new Custom<System.Numerics.Vector3>(vectors), ImmutableArray.CreateRange(vectors)];
+        foreach (var shape in vectorShapes)
+        {
+            run.Hash(lists, shape).Should().Be(run.Hash(lists, vectors), $"{shape.GetType().Name} hashes like the array");
+            run.Equals(lists, vectors, shape).Should().BeTrue($"{shape.GetType().Name} equals the array");
+        }
+
+        var matrices = Enumerable.Range(0, 5).Select(i => new System.Numerics.Matrix4x4(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, -0f)).ToArray();
+        var sequences = run.Comparer("Ctx", "IEnumerableOfMatrix4x4");
+        object[] matrixShapes = [matrices, matrices.ToList(), new Custom<System.Numerics.Matrix4x4>(matrices), ImmutableArray.CreateRange(matrices), matrices.Skip(0)];
+        foreach (var shape in matrixShapes)
+        {
+            run.Hash(sequences, shape).Should().Be(run.Hash(sequences, matrices), $"{shape.GetType().Name} hashes like the array");
+            run.Equals(sequences, matrices, shape).Should().BeTrue($"{shape.GetType().Name} equals the array");
+        }
+
+        var other = (System.Numerics.Matrix4x4[])matrices.Clone();
+        other[4].M44 = 0f;
+        run.Equals(sequences, matrices, other).Should().BeFalse("the last component of the last element is compared, and -0 is not 0");
+    }
+
     [Fact]
     public void Nested_bit_block_structs_check_every_size()
     {

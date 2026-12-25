@@ -55,7 +55,11 @@ internal static class CapabilityProbe
             HasRequiresDynamicCode: Find(compilation, KnownTypes.RequiresDynamicCode) is not null,
             HasUnconditionalSuppressMessage: Find(compilation, KnownTypes.UnconditionalSuppressMessage) is not null,
             // The netstandard2.1 asset has no block helpers: System.IO.Hashing warns on the runtimes it serves.
-            HasFrameworkBlocks: Find(compilation, KnownTypes.Blocks) is not null);
+            HasFrameworkBlocks: Find(compilation, KnownTypes.Blocks) is not null,
+            // The netstandard2.0 asset has no SameBytes: System.Memory cannot make a span of bytes over a nullable.
+            HasFrameworkSameBytes: HasMethod(Find(compilation, KnownTypes.Collections), "SameBytes"),
+            // From .NET 8: the offset as the whole minutes it is stored in.
+            HasTotalOffsetMinutes: Find(compilation, "System.DateTimeOffset")?.GetMembers("TotalOffsetMinutes").Length > 0);
     }
 
     /// <summary>

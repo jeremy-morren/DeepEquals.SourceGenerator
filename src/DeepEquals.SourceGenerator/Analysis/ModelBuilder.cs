@@ -808,6 +808,7 @@ internal sealed class ModelBuilder
             MatchHashLevels: MatchHashLevels(cyclic, semantic, dispatch),
             BitBlockSize: BitBlock(type)?.Size ?? 0,
             BitBlockChecks: EquatableArray.Create(BitBlockChecks(type)),
+            BytesImplyEqual: BytesImplyEqual(type),
             ObsoleteAttribute: ObsoleteInfo.Find(symbol) is { } obsolete ? ObsoleteInfo.Source(obsolete) : null);
     }
 
@@ -893,6 +894,10 @@ internal sealed class ModelBuilder
             LeafRule.DateTime => (8, 8),
             LeafRule.Guid => (16, 4),
             LeafRule.Decimal => (16, 8), // 8 is the widest alignment any runtime gives it; a narrower one only rejects more
+            // The numerics and drawing aggregates are their float or double components and nothing else, and the rule
+            // compares every component by its bits. Their layout is the runtime's, so the emitted code checks the size.
+            LeafRule.FloatAggregate when type.AggregateComponents.Length > 0 && type.AggregateComponents.All(c => c.IsDouble == type.AggregateComponents[0].IsDouble) =>
+                AggregateBlock(type),
             LeafRule.Default =>
                 // TimeSpan is one long of ticks, and its default equality is the equality of those ticks.
                 symbol is INamedTypeSymbol named && BuiltInLeaves.FullMetadataName(named) == "System.TimeSpan"
@@ -900,6 +905,49 @@ internal sealed class ModelBuilder
                     : null,
             _ => null
         };
+    }
+
+    // Identical bytes imply equal values for a type that holds no reference and whose rule is a function of its storage
+    // alone. Every built-in rule over unmanaged storage is one; a custom comparer or a user type's own Equals need not
+    // be (an Equals that compares a double with == is false for a NaN against itself), so those never qualify.
+
+    private readonly Dictionary<ClosureType, bool> _bytesImplyEqual = new();
+
+    private static readonly HashSet<string> SDefaultLeavesOfPlainStorage = new(StringComparer.Ordinal)
+    {
+        "System.TimeSpan", "System.DateOnly", "System.TimeOnly", "System.Text.Rune", "System.Index", "System.Range",
+        "System.Drawing.Point", "System.Drawing.Size", "System.Drawing.Rectangle",
+    };
+
+    private bool BytesImplyEqual(ClosureType type)
+    {
+        if (_bytesImplyEqual.TryGetValue(type, out var known))
+            return known;
+
+        _bytesImplyEqual[type] = false;   // provisional, guards recursion
+        var result = type.Kind switch
+        {
+            TypeKind.Leaf => type.LeafRule switch
+            {
+                LeafRule.Primitive or LeafRule.WideInteger or LeafRule.Enum or LeafRule.Single or LeafRule.Double or LeafRule.Half or
+                    LeafRule.Decimal or LeafRule.DateTime or LeafRule.DateTimeOffset or LeafRule.Guid or LeafRule.FloatAggregate => true,
+                LeafRule.Default => type.Symbol is INamedTypeSymbol named && SDefaultLeavesOfPlainStorage.Contains(BuiltInLeaves.FullMetadataName(named)),
+                _ => false,
+            },
+            TypeKind.Nullable => type.Payload is not null && BytesImplyEqual(type.Payload),
+            // An ignored member is not compared, so it may differ freely; it only must not be a reference.
+            TypeKind.Struct => type.Symbol.IsUnmanagedType && type.Members.All(m => BytesImplyEqual(m.Type)),
+            _ => false,
+        };
+        _bytesImplyEqual[type] = result;
+        return result;
+    }
+
+    /// <summary>A float aggregate whose declared width is exactly its components: no room for padding.</summary>
+    private static (int Size, int Align)? AggregateBlock(ClosureType type)
+    {
+        var component = type.AggregateComponents[0].IsDouble ? 8 : 4;
+        return type.Width == component * type.AggregateComponents.Length ? (type.Width, component) : null;
     }
 
     private (int Size, int Align)? BitBlockStruct(ClosureType type)
@@ -968,11 +1016,12 @@ internal sealed class ModelBuilder
     private List<BitBlockCheck> BitBlockChecks(ClosureType type)
     {
         var checks = new List<BitBlockCheck>();
-        if (type.Kind != TypeKind.Struct || BitBlock(type) is not { } block)
+        var layoutIsRuntimes = type.Kind == TypeKind.Struct || type is { Kind: TypeKind.Leaf, LeafRule: LeafRule.FloatAggregate };
+        if (!layoutIsRuntimes || BitBlock(type) is not { } block)
             return checks;
 
         checks.Add(new BitBlockCheck(type.Symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), block.Size));
-        foreach (var member in type.Members.Where(m => m.Type.Kind == TypeKind.Struct))
+        foreach (var member in type.Members.Where(m => m.Type.Kind == TypeKind.Struct || m.Type is { Kind: TypeKind.Leaf, LeafRule: LeafRule.FloatAggregate }))
             foreach (var nested in BitBlockChecks(member.Type))
                 if (!checks.Contains(nested))
                     checks.Add(nested);

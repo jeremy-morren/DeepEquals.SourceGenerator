@@ -24,7 +24,9 @@ internal sealed record TargetCapabilities(
     bool HasRequiresUnreferencedCodeOnClasses,
     bool HasRequiresDynamicCode,
     bool HasUnconditionalSuppressMessage,
-    bool HasFrameworkBlocks)
+    bool HasFrameworkBlocks,
+    bool HasFrameworkSameBytes,
+    bool HasTotalOffsetMinutes)
 {
     /// <summary>Nullable annotations are emitted from C# 8 on; every generated file is otherwise C# 7.3-clean.</summary>
     public bool NullableAnnotations => LanguageVersion >= 800;
@@ -35,5 +37,8 @@ internal sealed record TargetCapabilities(
     /// <summary>Sequences of bit-block elements compare as bytes and hash through XxHash3: the framework asset has the helpers and the target has spans.</summary>
     public bool BitBlocks => HasFrameworkBlocks && HasReadOnlySpan;
 
-    public static readonly TargetCapabilities Empty = new(-1, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
+    /// <summary>A span of elements whose rule reads only their own storage is tested for identical bytes before the element loop: the framework asset has the helper and the target has spans.</summary>
+    public bool BytePrecheck => HasFrameworkSameBytes && HasReadOnlySpan;
+
+    public static readonly TargetCapabilities Empty = new(-1, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
 }

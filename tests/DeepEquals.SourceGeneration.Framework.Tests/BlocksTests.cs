@@ -65,6 +65,15 @@ public sealed class BlocksTests : IDisposable
         public bool Remove(T item) => throw new NotSupportedException();
     }
 
+    /// <summary>A read-only list that is not a collection: the indexer is the only way in.</summary>
+    private sealed class IndexOnly<T>(T[] items) : IReadOnlyList<T>
+    {
+        public T this[int index] => items[index];
+        public int Count => items.Length;
+        public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)items).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private static void AssertAllShapesAgree<T>(T[] items) where T : unmanaged
     {
         var expected = DeepEqualsBlocks.HashBlock<T>(items);
@@ -78,6 +87,11 @@ public sealed class BlocksTests : IDisposable
                      ("array as read-only list", DeepEqualsBlocks.HashReadOnlyList<T>(items)),
                      ("List as read-only list", DeepEqualsBlocks.HashReadOnlyList<T>(list)),
                      ("wrapper as read-only list", DeepEqualsBlocks.HashReadOnlyList<T>(wrapper)),
+                     ("indexer-only read-only list", DeepEqualsBlocks.HashReadOnlyList<T>(new IndexOnly<T>(items))),
+                     ("read-only collection as read-only list", DeepEqualsBlocks.HashReadOnlyList<T>(new System.Collections.ObjectModel.ReadOnlyCollection<T>(list))),
+                     ("read-only collection as enumerable", DeepEqualsBlocks.HashEnumerable<T>(new System.Collections.ObjectModel.ReadOnlyCollection<T>(list))),
+                     ("linked list as enumerable", DeepEqualsBlocks.HashEnumerable<T>(new LinkedList<T>(items))),
+                     ("queue as enumerable", DeepEqualsBlocks.HashEnumerable<T>(new Queue<T>(items))),
                      ("List as list", DeepEqualsBlocks.HashList<T>(list)),
                      ("wrapper as list", DeepEqualsBlocks.HashList<T>(wrapper)),
                      ("array as enumerable", DeepEqualsBlocks.HashEnumerable<T>(items)),
@@ -140,6 +154,56 @@ public sealed class BlocksTests : IDisposable
         DeepEqualsBlocks.HashList(new Wrapper<int>(Enumerable.Range(0, 50).ToArray()));
         DeepEqualsBlocks.HashReadOnlyList(new Wrapper<int>(Enumerable.Range(0, 500).ToArray()));
         pools.Ints.Outstanding.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_collection_is_hashed_through_one_copy_and_an_indexer_only_list_through_its_indexer()
+    {
+        using var pools = new PoolScope();
+        var items = Enumerable.Range(0, 500).ToArray();
+        var expected = DeepEqualsBlocks.HashBlock<int>(items);
+
+        DeepEqualsBlocks.HashReadOnlyList(new System.Collections.ObjectModel.ReadOnlyCollection<int>(new List<int>(items))).Should().Be(expected);
+        pools.Ints.Rents.Should().Be(1, "a collection is copied into one rented buffer");
+        DeepEqualsBlocks.HashReadOnlyList(new IndexOnly<int>(items)).Should().Be(expected);
+        DeepEqualsBlocks.HashReadOnlyList(new IndexOnly<int>(items.Take(8).ToArray())).Should().Be(DeepEqualsBlocks.HashBlock<int>(items.Take(8).ToArray()), "a short list goes through the stack");
+        pools.Ints.Rents.Should().Be(2, "only the long indexer-only list rented");
+        pools.Ints.Outstanding.Should().Be(0);
+    }
+
+    [Fact]
+    public void TryCopyEquals_compares_any_mix_of_spans_and_collections_and_declines_the_rest()
+    {
+        using var pools = new PoolScope();
+        var items = Enumerable.Range(0, 300).ToArray();
+        var same = (int[])items.Clone();
+        var different = (int[])items.Clone();
+        different[299] = -1;
+
+        IEnumerable<int>[] Shapes(int[] source) => [source, new List<int>(source), new System.Collections.ObjectModel.ReadOnlyCollection<int>(new List<int>(source)), new Wrapper<int>(source), new LinkedList<int>(source)];
+
+        foreach (var x in Shapes(items))
+        {
+            foreach (var y in Shapes(same))
+            {
+                DeepEqualsBlocks.TryCopyEquals(x, y, 300, out var equal).Should().BeTrue($"{x.GetType().Name} and {y.GetType().Name} both offer a block");
+                equal.Should().BeTrue("the rented buffers hold other bytes past the count, which are not compared");
+            }
+
+            foreach (var y in Shapes(different))
+            {
+                DeepEqualsBlocks.TryCopyEquals(x, y, 300, out var equal).Should().BeTrue();
+                equal.Should().BeFalse("the last element differs");
+            }
+        }
+
+        DeepEqualsBlocks.TryCopyEquals(new IndexOnly<int>(items), same, 300, out _).Should().BeFalse("an indexer-only list offers no block");
+        DeepEqualsBlocks.TryCopyEquals(items, new IndexOnly<int>(same), 300, out _).Should().BeFalse();
+        DeepEqualsBlocks.TryCopyEquals(items, items.Select(i => i), 300, out _).Should().BeFalse("a lazy sequence offers no block");
+        DeepEqualsBlocks.TryCopyEquals(new LinkedList<int>(items), new LinkedList<int>(same.Take(299)), 300, out _).Should().BeFalse("a side with another count is left to the caller");
+        DeepEqualsBlocks.TryCopyEquals(new LinkedList<int>(), new LinkedList<int>(), 0, out var empty).Should().BeTrue();
+        empty.Should().BeTrue();
+        pools.Ints.Outstanding.Should().Be(0, "every rented buffer went back, whatever the outcome");
     }
 
     [Fact]

@@ -44,6 +44,50 @@ public static class DeepEqualsBlocks
     public static bool BlockEquals<T>(ReadOnlySpan<T> x, ReadOnlySpan<T> y) where T : unmanaged =>
         MemoryMarshal.AsBytes(x).SequenceEqual(MemoryMarshal.AsBytes(y));
 
+    /// <summary>At least this many elements before two lists without spans are copied to be compared.</summary>
+    public const int CopyEqualsMinimumCount = 128;
+
+    /// <summary>
+    /// Bitwise equality of two sequences of <paramref name="count"/> bit-block elements each, at least one of which has
+    /// no span: every side that has none but is a collection is copied in one block, and the blocks compare as bytes.
+    /// Returns false, leaving the answer to the caller's element loop, when a side offers neither a span nor a
+    /// collection of exactly <paramref name="count"/> elements.
+    /// </summary>
+    public static bool TryCopyEquals<T>(IEnumerable<T> x, IEnumerable<T> y, int count, out bool equal) where T : unmanaged
+    {
+        equal = false;
+        var pool = DeepEqualsPools<T>.Shared;
+        T[]? xBuffer = null;
+        T[]? yBuffer = null;
+        try
+        {
+            if (!TryGetBlock(x, count, pool, ref xBuffer, out var xs) || !TryGetBlock(y, count, pool, ref yBuffer, out var ys))
+                return false;
+
+            equal = BlockEquals(xs, ys);
+            return true;
+        }
+        finally
+        {
+            if (xBuffer is not null) pool.Return(xBuffer);
+            if (yBuffer is not null) pool.Return(yBuffer);
+        }
+    }
+
+    private static bool TryGetBlock<T>(IEnumerable<T> source, int count, System.Buffers.ArrayPool<T> pool, ref T[]? buffer, out ReadOnlySpan<T> block) where T : unmanaged
+    {
+        if (DeepEqualsCollections.TryGetSpan(source, out block))
+            return block.Length == count;
+
+        if (source is not ICollection<T> collection || collection.Count != count)
+            return false;
+
+        buffer = pool.Rent(Math.Max(count, 1));
+        collection.CopyTo(buffer, 0);
+        block = new ReadOnlySpan<T>(buffer, 0, count);
+        return true;
+    }
+
     // ----- Hashing ----------------------------------------------------------------------------------------------------
 
     private static long s_seed = unchecked((long)DeepEqualsHashCode.RandomSeed());
@@ -68,13 +112,17 @@ public static class DeepEqualsBlocks
     public static int HashBlock<T>(ReadOnlySpan<T> items) where T : unmanaged => HashBytes(MemoryMarshal.AsBytes(items));
 
     /// <summary>
-    /// The hash of a read-only list of bit-block elements: its span when it has one, otherwise a copy through its
-    /// indexer, the only way in; a short one through the stack, with no pool traffic for the common small case.
+    /// The hash of a read-only list of bit-block elements: its span when it has one; otherwise one bulk copy when it is
+    /// also a collection, as nearly every list that is not an array is; otherwise a copy through its indexer, the only
+    /// way left in, a short one through the stack with no pool traffic.
     /// </summary>
     public static int HashReadOnlyList<T>(IReadOnlyList<T> list) where T : unmanaged
     {
         if (DeepEqualsCollections.TryGetSpan(list, out var span))
             return HashBlock(span);
+
+        if (list is ICollection<T> collection)
+            return HashCollection(collection);
 
         var count = list.Count;
         if (count <= StackCopyBytes / Unsafe.SizeOf<T>())
@@ -105,17 +153,22 @@ public static class DeepEqualsBlocks
     /// The hash of a list of bit-block elements: its span when it has one, otherwise a copy through <c>CopyTo</c>,
     /// one bulk move into a pooled buffer, which beats an indexer walk even for a short list.
     /// </summary>
-    public static int HashList<T>(IList<T> list) where T : unmanaged
-    {
-        if (DeepEqualsCollections.TryGetSpan(list, out var span))
-            return HashBlock(span);
+    public static int HashList<T>(IList<T> list) where T : unmanaged =>
+        DeepEqualsCollections.TryGetSpan(list, out var span) ? HashBlock(span) : HashCollection(list);
 
-        var count = list.Count;
+    /// <summary>
+    /// The hash of a collection's elements in the order <c>CopyTo</c> writes them, which is the order it enumerates and
+    /// indexes them: one interface call and, for the collections that wrap an array, one memory move, where an indexer
+    /// or enumerator walk costs an interface call per element.
+    /// </summary>
+    private static int HashCollection<T>(ICollection<T> collection) where T : unmanaged
+    {
+        var count = collection.Count;
         var pool = DeepEqualsPools<T>.Shared;
         var buffer = pool.Rent(Math.Max(count, 1));
         try
         {
-            list.CopyTo(buffer, 0);
+            collection.CopyTo(buffer, 0);
             return HashBlock(new ReadOnlySpan<T>(buffer, 0, count));
         }
         finally
@@ -125,15 +178,18 @@ public static class DeepEqualsBlocks
     }
 
     /// <summary>
-    /// The hash of any sequence of bit-block elements: its span when it has one, otherwise the elements it enumerates,
-    /// copied into a pooled buffer that grows as needed. An advertised count only sizes the first buffer;
-    /// the hash is of what the enumerator yields.
+    /// The hash of any sequence of bit-block elements: its span when it has one, one bulk copy when it is a collection,
+    /// otherwise the elements it enumerates, copied into a pooled buffer that grows as needed. For a sequence that is
+    /// not a collection an advertised count only sizes the first buffer; the hash is of what the enumerator yields.
     /// </summary>
     [SuppressMessage("ReSharper", "PossibleMultipleEnumeration")]
     public static int HashEnumerable<T>(IEnumerable<T> items) where T : unmanaged
     {
         if (DeepEqualsCollections.TryGetSpan(items, out var span))
             return HashBlock(span);
+
+        if (items is ICollection<T> collection)
+            return HashCollection(collection);
 
         var capacity = items switch
         {

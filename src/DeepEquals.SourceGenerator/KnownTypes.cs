@@ -23,6 +23,7 @@ internal static class KnownTypes
     public const string ContextBase = $"{UserNamespace}.DeepEqualsContextBase";
     public const string HashCode = $"{FrameworkNamespace}.DeepEqualsHashCode";
     public const string Blocks = $"{FrameworkNamespace}.DeepEqualsBlocks";
+    public const string Collections = $"{FrameworkNamespace}.DeepEqualsCollections";
 
     // Emitted through an alias: the framework classes generated code names most often. Each file declares the aliases
     // it uses, inside its namespace declaration (see FrameworkAliases). An alias there clashes with a type of the same
