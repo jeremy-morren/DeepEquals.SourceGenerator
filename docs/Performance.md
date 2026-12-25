@@ -2407,4 +2407,283 @@ cause, and BenchmarkDotNet's in-process toolchain allocates differently on every
 
 ### 4.4 Candidates
 
-*Entries follow as each is measured.*
+Each candidate is a branch in the runtime clone, cut from `lab/base`, with one commit. "Listing" means the JIT's own
+disassembly, on the development machine for AVX2 code and through the alt-JIT for AVX-512 and ARM64. The repros are
+classes of the probe (`lab\Probe`): `VecRotate`, `JitRepro` (the methods of 3.9, copied), `StructCopy`, `SysAddBytes`.
+All of them show the same code on .NET 11.0.1 as on the .NET 12 daily unless an entry says otherwise, so none is
+already fixed on `main` as of the pinned commit.
+
+| Candidate | Branch | Where | State |
+|---|---|---|---|
+| 4.5 A vector rotation written as two shifts | `lab/vector-rotate` | `morph.cpp` | patched, listings as intended on x64 and ARM64, tests pass; timing below |
+| 4.6 A loop-carried variable spilled around `BigMul`, `DivRem` and `mulx` | `lab/mul-kills` | `lsrabuild.cpp`, `lsraxarch.cpp` | patched, listings as intended; timing below |
+| 4.7 A struct local read through `Unsafe.Add(ref x, constant)` lives on the stack | `lab/unsafe-add-fold`, `lab/promote-addr` | `importercalls.cpp`, `lclvars.cpp` | patched in two steps, changes 8 of the 78 generated downstream methods; timing below |
+| 4.8 A balanced tree of additions is flattened into a chain | `lab/keep-add-tree` | `morph.cpp` | patched, listing as intended; timing below |
+| 4.9 `HashCode.AddBytes` with its accumulators in locals | `lab/hashcode-addbytes` | `HashCode.cs` (CoreLib) | built and overlaid, listing as intended; timing below |
+| 4.10 Not patched | | | getter copy before an unrolled `SequenceEqual`; 64-bit constants in loops; two inlined string hashes; ARM64 |
+
+### 4.5 A vector rotation written as two shifts
+
+**Repro** (2.11 item 3). `static Vector128<uint> Rol13(Vector128<uint> v) => (v << 13) | (v >>> 19);`. The scalar
+form `(x << 13) | (x >> 19)` has been recognized as a rotate for years (`fgRecognizeAndMorphBitwiseRotation`); the
+vector form is not, on .NET 11.0.1 or on the .NET 12 daily. With AVX-512 (`x64 + VEX + EVEX`), before:
+
+```asm
+vmovups  xmm0, xmmword ptr [rdx]
+vpslld   xmm1, xmm0, 13
+vpsrld   xmm0, xmm0, 19
+vpor     xmm0, xmm0, xmm1
+```
+
+**Patch** (`lab/vector-rotate`, one commit, 180 lines in `morph.cpp` and one declaration in `compiler.h`). A new
+`fgOptimizeHWIntrinsicRotation`, called from `fgOptimizeHWIntrinsic` for vector `OR` and `XOR` nodes. It matches
+`(x << c1) op (x >>> c2)` in either order, where both shifts are the constant-count vector forms on the same element
+size, `0 < c1`, `0 < c2`, `c1 + c2` is the element size in bits, the two `x` trees compare equal and the tree has no
+store, call or ordering side effect (the conditions of the scalar recognizer). On xarch with AVX-512 and 32- or 64-bit
+elements the node becomes `RotateLeft(x, c1)`, reusing the node, for 128-, 256- and 512-bit vectors. On ARM64 it
+becomes `ShiftRightAndInsert(x << c1, x, c2)` for every element size. Without AVX-512 on x64 nothing changes: there
+is no rotate instruction to use. After, x64:
+
+```asm
+vprold   xmm0, xmmword ptr [rdx], 13
+```
+
+ARM64 before and after (the repro's own body; in a loop the `mov` that returns the value is not there):
+
+```asm
+shl     v16.4s, v0.4s, #13          shl     v16.4s, v0.4s, #13
+ushr    v0.4s, v0.4s, #19           sri     v16.4s, v0.4s, #19
+orr     v0.4s, v16.4s, v0.4s
+```
+
+Listings checked, each against a scalar rotate over 2,000 random vectors (`Probe.dll --check VecRotate`, on the
+Checked patched JIT): changed as intended for `|` and `^`, either operand order, `int`, `uint`, `long`, `ulong`,
+right rotation written as `(v >>> 7) | (v << 25)`, the `Vector128.ShiftLeft` method form, `Vector256` and
+`Vector512`; `ushort` changes on ARM64 only (AVX-512 has no 16-bit rotate). Unchanged, as they must be: an arithmetic
+right shift, counts that do not add up to the element size, two different operands, a variable count, and `+` in
+place of `|` (the scalar recognizer does not take `+` either; it would be a one-line extension). The repository's
+three test suites pass on the Checked patched JIT, both as shipped and with every method forced through the
+optimizer (`DOTNET_TieredCompilation=0`, `DOTNET_ReadyToRun=0`): 80, 9 and 215 tests. None of the 78 generated
+methods of the downstream context changes: the library has no vector shifts today.
+
+**Upstream.** A search of dotnet/runtime issues and pull requests for a vector rotate idiom found nothing; the scalar
+recognizer and the `RotateLeft` intrinsics are there, the link between them is not.
+
+*Timing: A/B queued (job `deq-jit-rot1`).*
+
+### 4.6 A loop-carried variable is spilled around `BigMul`, `DivRem` and `mulx`
+
+**Repro** (3.9.1). `SumBigMul` (`s += (int)(hi ^ lo)` with `hi`, `lo` from `Math.BigMul`) keeps `s` on the stack,
+loading and storing it on every iteration; `Fold3Arg` (three multiply-folds through `Bmi2.X64.MultiplyNoFlags`, the
+accumulators copied from an argument that arrives in RDX) keeps one accumulator on the stack the same way. Both
+listings are in 3.9.1 and are the same on .NET 11.0.1 and on the daily.
+
+**The open upstream pull request does not fix them.**
+[dotnet/runtime#139004](https://github.com/dotnet/runtime/pull/139004) ("JIT: Unspill stack-arriving loop-header
+live-ins") was applied to the base (its four commits cherry-pick cleanly; branch `lab/pr139004`) and built: all 35
+listings of the `JitRepro` class are byte-identical with and without it. It moves a variable that arrives at a loop
+header on the stack into a register when every back edge already has it in that register; here the variable is not
+in a register at the back edge at all, because of what follows.
+
+**Cause.** `X86Base.BigMul` (what `Math.BigMul` compiles to since .NET 11) and `X86Base.DivRem` produce their two
+results in RAX and RDX, which the register allocator builds as two fixed definitions. Fixed definitions say nothing
+to a variable that is merely live across the node. A *kill* does: `buildKillPositionsForNode` gives every live
+variable an aversion to the killed registers, which is how `GT_MULHI` and `GT_DIV` keep variables out of RAX and RDX
+(`getKillSetForMul`, `getKillSetForModDiv`). The two intrinsics declared no kill, so the allocator was free to put `s`
+in RAX, and then had to evict it at every multiply. `Bmi2.MultiplyNoFlags` is the same with one register: `mulx`
+reads its first operand from RDX, so whatever variable lives in RDX across the node is evicted to make room.
+
+**Patch** (`lab/mul-kills`, one commit, 35 lines in `lsrabuild.cpp` and `lsraxarch.cpp`).
+`getKillSetForHWIntrinsic` returns RAX and RDX for `BigMul` and `DivRem`, and `BuildHWIntrinsic` builds that kill
+before the two definitions. For `MultiplyNoFlags` there is no kill (the instruction leaves RDX as it was); instead
+the variables that are live across the node, other than the first operand itself, are given the same aversion to
+RDX. A first version that declared a kill of RDX for `mulx` cost one `mov` in the simple loops (`FoldArg`,
+`FoldLocal`, `SumMum`), whose first operand could no longer be computed in RDX; the aversion-only form leaves those
+loops byte-identical.
+
+After, `SumBigMul` (20 instructions to 15, no stack):
+
+```asm
+G_M000_IG04:
+       mov      rax, 0x9E3779B97F4A7C15
+       mul      rdx:rax, qword ptr [rcx]
+       xor      eax, edx
+       add      r8d, eax                      ; s in r8d
+       add      rcx, 8
+       dec      r10d
+       jne      SHORT G_M000_IG04
+```
+
+`Fold3Arg` and `Fold3ArgSpan`: the three accumulators in `rax`, `r8`, `r10`, stack references in the method 5 to 0,
+same instruction count; the cost is in the prolog, which now saves seven callee-saved registers instead of two,
+because the index temporaries that are live across the three `mulx` also avoid RDX. The other 32 listings of the
+class are unchanged, and so are all 78 generated downstream methods (the library on `main` has no widening
+multiply; the 64-bit stream of section 1 does).
+
+**Upstream.** `BigMul` became an intrinsic with fixed registers in
+[dotnet/runtime#115966](https://github.com/dotnet/runtime/pull/115966), which is what removed the older round trip
+of the low half through the stack (3.9.4); [#128787](https://github.com/dotnet/runtime/pull/128787) (open) adds
+`mulx` to `Math.BigMul`, which would move `SumBigMul`'s problem from the first form to the second. No issue about
+the missing kill was found.
+
+*Timing: A/B queued (job `deq-jit-ab2`).*
+
+### 4.7 A struct local read through `Unsafe.Add(ref x, constant)` lives on the stack
+
+**Repro.** The library's decimal compare, on a decimal that came out of a property getter:
+
+```csharp
+static bool DecimalEquals(in decimal x, in decimal y)
+{
+    ref var a = ref Unsafe.As<decimal, ulong>(ref Unsafe.AsRef(in x));
+    ref var b = ref Unsafe.As<decimal, ulong>(ref Unsafe.AsRef(in y));
+    return a == b && Unsafe.Add(ref a, 1) == Unsafe.Add(ref b, 1);
+}
+static bool HolderDecimalPropEquals(Holder x, Holder y) => DecimalEquals(x.DecProp, y.DecProp);
+```
+
+.NET 11.0.1 and the daily, the same: both decimals are copied to the stack and read back from it.
+
+```asm
+vmovups  xmm0, xmmword ptr [rcx+0x48]
+vmovups  xmmword ptr [rsp+0x18], xmm0
+vmovups  xmm0, xmmword ptr [rdx+0x48]
+vmovups  xmmword ptr [rsp+0x08], xmm0
+mov      rax, qword ptr [rsp+0x18]
+cmp      rax, qword ptr [rsp+0x08]
+je       SHORT G_M000_IG04
+...
+mov      rax, qword ptr [rsp+0x20]
+cmp      rax, qword ptr [rsp+0x10]
+```
+
+This is the getter copy of Future notes §2.2, which the generator works around by reading wide auto-properties in
+place through `[UnsafeAccessor]`. On these runtimes it is no longer a store-forwarding stall (one 16-byte store, two
+8-byte loads inside it), but it is two stores and a forward on the path of every compare.
+
+**Cause, in two parts** (from the JIT's dump, `DOTNET_JitDump` on the Checked base JIT).
+
+1. `Unsafe.Add(ref a, 1)` is imported as `ADD(addr, MUL(1, 8))`. The analysis that decides which locals have their
+   address taken for good (`Morph - Structs/AddrExp`) runs before morph folds the multiply, and it understands
+   "local address plus constant" only. So the temporary holding the getter's decimal is marked address exposed for
+   the whole method: never promoted, never in a register, the copy into it never elided. Any constant element offset
+   other than zero through `Unsafe.Add` or `Unsafe.Subtract` does this to a local.
+2. With that fixed, the decimal is still on the stack when it is read as two 64-bit words: regular struct promotion
+   splits a decimal into its three fields (`int`, `uint`, `ulong`) before any access is looked at, a 64-bit read
+   that spans the first two fields makes that promotion "dependent", which means the struct stays in memory, and
+   physical promotion, which would have split it into the two words that are actually read, skips locals that are
+   already promoted.
+
+**Patches.**
+
+- `lab/unsafe-add-fold` (10 lines in `importercalls.cpp`): `gtFoldExpr` on the element-offset multiply in the
+  importer's expansion of `Unsafe.Add` and `Unsafe.Subtract`.
+- `lab/promote-addr`, on top of it (12 lines in `lclvars.cpp`, `ShouldPromoteStructVar`): do not regular-promote a
+  struct local with more than one field whose address is taken and none of whose fields is accessed as a field
+  (`lvHasLdAddrOp && !lvFieldAccessed`), when physical promotion is enabled. Such a local is read through its
+  address, at whatever widths the code chose; physical promotion decides from the accesses that exist.
+
+With the first alone, a compare written at the decimal's own field widths (`int`, `int`, `long`) loses its copy; the
+two-word compare does not. With both, the repro above becomes:
+
+```asm
+add      rcx, 72
+mov      rax, qword ptr [rcx]
+mov      rcx, qword ptr [rcx+0x08]
+add      rdx, 72
+mov      r8, qword ptr [rdx]
+mov      rdx, qword ptr [rdx+0x08]
+cmp      rax, r8
+je       SHORT G_M000_IG04
+...
+cmp      rcx, rdx
+```
+
+**On the generated code.** Of the 78 methods the downstream context compiles (`DeepEquals.JitLab` on branch
+`jit-lab`, the shared scenarios with no benchmark harness), the first patch changes one
+(`Equals_DictionaryOfStringAndDecimal`, 697 to 672 bytes) and both together change eight, each with fewer stack
+references: `GetHashCode_Money` 6 to 1, `GetHashCode_OrderLine` 27 to 22, `GetHashCode_DictionaryOfStringAndDecimal`
+26 to 21, `Equals_DictionaryOfStringAndDecimal` 43 to 31 (697 to 604 bytes), `ShallowHashCode_Object` 83 to 62,
+`Equals_Object` 44 to 36, `GetHashCode_Customer` 31 to 28, `HashMembers_Order` 33 to 31; 36,424 bytes of code in all
+to 36,191. `GetHashCode_Money` shows the shape: instead of one 16-byte copy of the decimal to the stack and four
+4-byte loads from it, four loads from the object into registers, which are callee-saved because they live across the
+string hash, so the prolog and epilog grow by two pushes and pops (29 instructions to 34, 96 bytes to 92).
+
+The second patch is a heuristic in the oldest promotion code and changes which structs are promoted across every
+method the JIT compiles; these listings say it helps this library's shapes and nothing about the rest. It is the
+part a reviewer would want SuperPMI differences for before anything else.
+
+**Upstream.** No issue was found for the unfolded `Unsafe.Add` offset. The second is an instance of the known gap
+between the two promotion schemes.
+
+*Timing: A/B queued (job `deq-jit-ab2`).*
+
+### 4.8 A balanced tree of additions is flattened into a chain
+
+**Repro** (3.9.2): eight products summed as `((p1 + p2) + (p3 + p4)) + ((p5 + p6) + (p7 + p8))` are emitted as seven
+additions in series, on .NET 11.0.1 and on the daily.
+
+**Cause.** `fgMorphSmpOp` calls `fgMoveOpsLeft` on any `x op (y op z)`, which rewrites it to `(x op y) op z`
+repeatedly: "(a+(b+c))" to "((a+b)+c)", so that constants gather at the top of a left-deep tree. It does so when `x`
+is itself an `op` node, which turns a tree of depth two into a chain of depth three.
+
+**Patch** (`lab/keep-add-tree`, 16 lines in `morph.cpp`): leave `(a op b) op (c op d)` as written when both sides
+are the same operator, all three nodes are integer typed with no overflow check, and none of the four operands is a
+constant. After, `AddTree` adds the products in pairs, then the pairs, then the two halves (three additions deep,
+two more instructions, one more register); `LoadTree`, the same over eight loads, likewise. Nothing else in the
+class changes, and none of the 78 generated downstream methods does.
+
+This rule sits in the path of every integer `+`, `*`, `|`, `&` and `^` the JIT compiles, including address
+arithmetic that has not yet been typed as such, and the canonical left-deep form is what common-subexpression
+elimination matches on. The experiment says what the shape is worth, not that the rule is safe to ship.
+
+*Timing: A/B queued.*
+
+### 4.9 `HashCode.AddBytes` with its accumulators in locals (CoreLib)
+
+**Building CoreLib.** `build.cmd -subset clr.corelib -c Release` at the base commit takes 1 min 39 s and produces an
+IL-only `System.Private.CoreLib.dll` of 6.1 MB. The official one is 15.6 MB because it is compiled ahead of time with
+profile data. The local one, copied over the daily's, runs (the probe's checks pass), with every CoreLib method
+jitted on first use. So a library experiment here compares two local builds, `base-corelib` (the unpatched source)
+and the patched one, with the same `clrjit.dll` in both; the official runtime is run beside them to show how far a
+jitted CoreLib is from the shipped one for the method in question.
+
+**Patch** (`lab/hashcode-addbytes`, `HashCode.cs`, the change 3.8 measured as `Locals` on a copy of the type): the
+block loop of `AddBytes` reads `_v1` to `_v4` into four locals, runs, and writes them back, and `_length` is advanced
+once. The loop's final-tier listing, before and after:
+
+```asm
+mov      edx, dword ptr [rbx]              ; _v1, loaded          ; before the loop:
+imul     ecx, dword ptr [rcx], 0x85EBCA77                         ;   mov edx, [rbx] ; mov ecx, [rbx+4] ; ...
+add      edx, ecx                                                 ; in the loop, registers only:
+rol      edx, 13                                                  ;   rol edx, 13 ... rol ecx, 13 ...
+imul     edx, edx, 0x9E3779B1                                     ; after it:
+mov      dword ptr [rbx], edx              ; _v1, stored          ;   mov [rbx], edx ; mov [rbx+4], ecx ; ...
+...                                        ; _v2, _v3, _v4 alike
+add      dword ptr [rbx+0x1C], 4           ; _length
+```
+
+`Probe.dll --check SysAddBytes` compares `AddBytes` with the same words through `Add` for every length from 0 to 300
+after 0 to 5 queued values (1,806 cases); it passes on both builds.
+
+*Timing: A/B queued.*
+
+### 4.10 Looked at and not patched
+
+- **A struct returned by a getter, copied, then compared by an unrolled `SequenceEqual`** (2.3, 2.11 item 2):
+  still present on the daily (`D3PropBytesEqual`: a 16-byte and an 8-byte store, then 16-byte loads at offsets 0 and
+  8, the second spanning both stores). The compare is unrolled in lowering (`LowerCallMemcmp`), after every
+  optimization that could have removed the copy has run with the local's address passed to a call; so the local is
+  address exposed for the whole method, and 4.7's patches do not reach it. Removing the copy needs either the
+  unrolling moved ahead of local address analysis, or a late pass that proves the source is unchanged between the
+  copy and the reads. Making the unrolled loads match the copy's stores instead (16 + 8 rather than two overlapping
+  16-byte loads) would fix this shape and not a struct built field by field, and costs an instruction where there is
+  no copy. **Real, and beyond a contained patch.** The generator's rule stands: a byte compare of a single value
+  only where both operands are read in place.
+- **A 64-bit constant rebuilt at every use in a loop on x64** (3.9.3): present on the daily; known upstream
+  ([dotnet/runtime#92170](https://github.com/dotnet/runtime/issues/92170)); the switch exists
+  (`DOTNET_JitConstCSE`). Not patched: the decision is a policy one upstream, and what it needs is a measurement.
+- **Two inlined string hashes slower than two calls** (1.13, 1.14 B): no code defect to patch was identified there,
+  and none was looked for here.
+- **ARM64**: the cost of folding a 64-bit constant into four instructions (1.14 C) cannot be timed with a patched
+  JIT from this machine.
