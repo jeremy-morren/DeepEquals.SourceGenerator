@@ -20,7 +20,7 @@ param(
     [string] $OutputPath = (Join-Path $PSScriptRoot '..\src\DeepEquals.SourceGeneration.Framework\DeepEqualsHashCode.Combine.g.cs'),
     [string] $OutputPath64 = (Join-Path $PSScriptRoot '..\src\DeepEquals.SourceGeneration.Framework\DeepEqualsHashCode.Combine64.g.cs'),
     # Combine64 overloads up to this arity are inlined into the caller in the assets that fold.
-    [int] $InlineArity64 = 8
+    [int] $InlineArity64 = 16
 )
 
 $sb = [System.Text.StringBuilder]::new()
