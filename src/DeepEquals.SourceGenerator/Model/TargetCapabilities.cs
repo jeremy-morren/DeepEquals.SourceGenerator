@@ -26,7 +26,8 @@ internal sealed record TargetCapabilities(
     bool HasUnconditionalSuppressMessage,
     bool HasFrameworkBlocks,
     bool HasFrameworkSameBytes,
-    bool HasTotalOffsetMinutes)
+    bool HasTotalOffsetMinutes,
+    bool StreamReferenceSpans)
 {
     /// <summary>Nullable annotations are emitted from C# 8 on; every generated file is otherwise C# 7.3-clean.</summary>
     public bool NullableAnnotations => LanguageVersion >= 800;
@@ -40,5 +41,5 @@ internal sealed record TargetCapabilities(
     /// <summary>A span of elements whose rule reads only their own storage is tested for identical bytes before the element loop: the framework asset has the helper and the target has spans.</summary>
     public bool BytePrecheck => HasFrameworkSameBytes && HasReadOnlySpan;
 
-    public static readonly TargetCapabilities Empty = new(-1, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
+    public static readonly TargetCapabilities Empty = new(-1, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false);
 }

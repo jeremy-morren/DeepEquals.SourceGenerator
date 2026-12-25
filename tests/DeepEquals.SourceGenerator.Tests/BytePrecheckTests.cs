@@ -137,6 +137,40 @@ public sealed class BytePrecheckTests
         run.Hash(stamps, Stamps(2)).Should().Be(run.Hash(stamps, Stamps(2)));
     }
 
+    [Fact]
+    public void A_span_of_references_is_streamed_in_generated_code_on_dotnet_10_only_and_hashes_the_same_either_way()
+    {
+        var run = Clean("""
+                        public sealed class Holder { public string[]? Names; public IReadOnlyList<string>? List; public int?[]? Maybe; }
+                        [GenerateDeepEquals(typeof(Holder))]
+                        public partial class Ctx : DeepEqualsContextBase { }
+                        """);
+
+        // The reference assemblies are the running framework's, so each test leg sees its own core library version.
+        if (Environment.Version.Major == 10)
+        {
+            run.GeneratedSource.Should().Contain("stream.Add(_DeqHashCode.Hash(items[i]));", "on .NET 10 the generic stream calls a reference type's hash indirectly");
+            run.GeneratedSource.Should().NotContain("HashSpan<string,");
+        }
+        else
+        {
+            run.GeneratedSource.Should().Contain("HashSpan<string,").And.NotContain("stream.Add(");
+        }
+
+        run.GeneratedSource.Should().Contain("HashSpan<int?,", "a value type's stream is specialized and stays generic");
+
+        // Streaming, HashSpan and Combine are one stream: the array, the list view over it and a list that has no span agree.
+        var names = Enumerable.Range(0, 37).Select(i => "name-" + i).ToArray();
+        var arrays = run.Comparer("Ctx", "ArrayOfString");
+        var lists = run.Comparer("Ctx", "IReadOnlyListOfString");
+        var expected = run.Hash(arrays, names);
+        run.Hash(lists, names).Should().Be(expected);
+        run.Hash(lists, names.ToList()).Should().Be(expected);
+        run.Hash(lists, new IndexOnly<string>(names)).Should().Be(expected, "the indexer walk is the same stream");
+        run.Hash(arrays, Array.Empty<string>()).Should().NotBe(0);
+        run.Hash(arrays, names.Reverse().ToArray()).Should().NotBe(expected, "order takes part");
+    }
+
     /// <summary>A read-only list that is not a collection: the indexer is the only way in.</summary>
     public sealed class IndexOnly<T>(T[] items) : IReadOnlyList<T>
     {

@@ -59,7 +59,11 @@ internal static class CapabilityProbe
             // The netstandard2.0 asset has no SameBytes: System.Memory cannot make a span of bytes over a nullable.
             HasFrameworkSameBytes: HasMethod(Find(compilation, KnownTypes.Collections), "SameBytes"),
             // From .NET 8: the offset as the whole minutes it is stored in.
-            HasTotalOffsetMinutes: Find(compilation, "System.DateTimeOffset")?.GetMembers("TotalOffsetMinutes").Length > 0);
+            HasTotalOffsetMinutes: Find(compilation, "System.DateTimeOffset")?.GetMembers("TotalOffsetMinutes").Length > 0,
+            // Measured on .NET 10 only: there the generic span stream, shared code for every reference type, calls each
+            // element hash through a runtime lookup, and a streaming loop in generated code is 22 to 29% faster. .NET 11
+            // removes that cost, and the loop is the slower form there.
+            StreamReferenceSpans: coreMajor == 10);
     }
 
     /// <summary>
