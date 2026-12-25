@@ -77,29 +77,22 @@ public sealed class HashStreamTests
     }
 
     [Fact]
-    public void A_stream_with_two_strings_calls_the_string_hash_out_of_line_and_one_string_stays_inlinable()
+    public void String_hashes_are_words_of_the_stream_and_a_set_of_strings_sums_them_as_they_are()
     {
         var run = Clean("""
-                        public sealed class One { public string? Name; public int Age; }
                         public sealed class Two { public string? Name; public string? Email; public int Age; }
                         public sealed class Bag { public Dictionary<string, string>? Map; public HashSet<string>? Tags; }
 
-                        [GenerateDeepEquals(typeof(One))]
                         [GenerateDeepEquals(typeof(Two))]
                         [GenerateDeepEquals(typeof(Bag))]
                         public partial class Ctx : DeepEqualsContextBase { }
                         """);
 
-        var one = File(run, "Tests.Ctx.One.g.cs");
-        one.Should().Contain("_DeqHashCode.Hash(o.Name)").And.NotContain("HashOutOfLine");
-
         var two = File(run, "Tests.Ctx.Two.g.cs");
-        two.Should().Contain("_DeqHashCode.HashOutOfLine(o.Name)").And.Contain("_DeqHashCode.HashOutOfLine(o.Email)");
-        two.Should().NotContain("_DeqHashCode.Hash(o.");
+        two.Should().Contain("_DeqHashCode.Hash(o.Name)").And.Contain("_DeqHashCode.Hash(o.Email)");
 
-        // A string-to-string entry hashes two strings in one stream; a set of strings sums one seeded hash per element.
-        var map = File(run, "Tests.Ctx.DictionaryOfStringAndString.g.cs");
-        map.Should().Contain("_DeqHashCode.HashOutOfLine(e.Key)").And.Contain("_DeqHashCode.HashOutOfLine(e.Value)");
+        // A string-to-string entry is one stream of two words; a set of strings sums one seeded hash per element.
+        File(run, "Tests.Ctx.DictionaryOfStringAndString.g.cs").Should().Contain("_DeqHashCode.Pack(_DeqHashCode.Hash(e.Key), _DeqHashCode.Hash(e.Value))");
         File(run, "Tests.Ctx.HashSetOfString.g.cs").Should().Contain("sum + _DeqHashCode.Hash(e)", "a string's hash is already seeded");
 
         var comparer = run.Comparer("Ctx", "Two");

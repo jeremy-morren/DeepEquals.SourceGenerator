@@ -721,24 +721,6 @@ internal sealed class Emitter
             new(expression, false, type is { Kind: TypeKind.Leaf, LeafRule: LeafRule.String });
     }
 
-    private static readonly string StringHashCall = $"{KnownTypes.DeqHashCode}.Hash(";
-
-    /// <summary>
-    /// A stream that hashes two or more strings calls the string hash out of line. Inlined, each is the runtime's Marvin
-    /// loop, and on .NET 10 a hash core holding two such loops takes about one and a half times as long as one that
-    /// calls twice (docs/Performance.md 1.13). A single string's hash stays inlinable: it costs the same either way,
-    /// less the call.
-    /// </summary>
-    private static List<HashWord> StringsOutOfLine(List<HashWord> words)
-    {
-        if (words.Count(w => w.IsString) < 2)
-            return words;
-
-        return words.Select(w => w.IsString && w.Expression.StartsWith(StringHashCall, StringComparison.Ordinal)
-            ? w with { Expression = $"{KnownTypes.DeqHashCode}.HashOutOfLine(" + w.Expression.Substring(StringHashCall.Length) }
-            : w).ToList();
-    }
-
     /// <summary>
     /// One <c>Combine64</c> stream over the words, nested above the arity cap. The stream takes 64-bit words, so two
     /// 32-bit words travel as one: each is paired with the next 32-bit word of the stream, and an odd one out is widened.
@@ -748,7 +730,7 @@ internal sealed class Emitter
         if (words.Count == 0)
             return "1";
 
-        var inputs = Pack(StringsOutOfLine(words));
+        var inputs = Pack(words);
         while (inputs.Count > MaxCombineArity)
         {
             // One round of grouping: each group of at most MaxCombineArity inputs becomes a nested call, whose 32-bit

@@ -204,6 +204,18 @@ public static partial class DeepEqualsHashCode
     /// Marvin implementation in the netstandard2.0 asset, where .NET Framework's non-randomized hash would let crafted keys
     /// hit the collision cap.
     /// </summary>
+    /// <remarks>
+    /// Not inlined in the assets that run on .NET 10 or earlier. Left to itself the .NET 10 JIT inlines this and
+    /// <see cref="string.GetHashCode()"/> down to the Marvin loop, and a method that ends up holding two such loops,
+    /// from one stream or from hash cores inlined into each other, runs them at about one and a half times the cost of
+    /// two calls: two 12-character strings hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20
+    /// on a Neoverse N2 (docs/Performance.md 1.13). Which methods end up with two depends on what the JIT inlines on
+    /// profile, so the call is unconditional; it costs about a nanosecond per string. .NET 8 and .NET 11 do not show
+    /// the effect, and an asset built for .NET 11 leaves the choice to the JIT.
+    /// </remarks>
+#if !NET11_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
     public static int Hash(string? value)
     {
         if (value is null) return 0;
@@ -213,22 +225,6 @@ public static partial class DeepEqualsHashCode
         return value.GetHashCode();
 #endif
     }
-
-    /// <summary>
-    /// <see cref="Hash(string?)"/> behind a call, for a stream that hashes two or more strings.
-    /// </summary>
-    /// <remarks>
-    /// Left to itself the .NET 10 JIT inlines <see cref="Hash(string?)"/> and <see cref="string.GetHashCode()"/> down to
-    /// the Marvin loop, and a hash core that holds two such loops runs slower than one that calls twice: two
-    /// 12-character strings hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20 on a Neoverse
-    /// N2 (docs/Performance.md 1.13). One string costs the same either way, less the call, so a stream with one string
-    /// keeps the inlinable form. .NET 8 and .NET 11 do not show the effect, so an asset built for .NET 11 leaves this
-    /// one to the JIT as well.
-    /// </remarks>
-#if !NET11_0_OR_GREATER
-    [MethodImpl(MethodImplOptions.NoInlining)]
-#endif
-    public static int HashOutOfLine(string? value) => Hash(value);
 
     // ----- Variable-length input --------------------------------------------------------------------------------------
 
