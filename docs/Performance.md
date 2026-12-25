@@ -936,8 +936,67 @@ seed, which is exactly what Future notes §2.7 keeps the per-entry finalization 
 raw on purpose: a string element, whose hash is already seeded per process, and the matching fingerprint, which is
 sorted and compared but never summed into a hash. Test: `HashStreamTests.Sets_of_single_word_elements_do_not_sum_raw_words`
 (200 pairs `{i, i + 3}` against `{i + 1, i + 2}` for `int`, `int?` and boxed `int`, 20 for `char`, and enum sets;
-at most one chance collision allowed, since the seed is per process). The cost of the finalization is being measured
-(`p8-net10.0.zip`, `--filter '*SetBench*'`) and is recorded in §1.20.
+at most one chance collision allowed, since the seed is per process).
+
+**What the finalization costs** (`p8-net10.0.zip`, `dotnet Probe.dll --filter '*SetBench*'`; the probe is rebuilt on
+`a1d4f8d`, so `generated` is the fixed comparer). Whole-set hash, nanoseconds:
+
+| | .NET 10.0.16, Skylake-SP | .NET 11.0.1, Skylake-SP | .NET 10.0.16, N2 |
+|---|---|---|---|
+| `HashSet<int>` x100, raw sum (the defect) | 152.7 | 149.5 | 89.6 |
+| `HashSet<int>` x100, generated: `Combine64(Pack(e))` per element | 349.5 | 411.8 | 251.0 |
+| the same by hand | 347.3 | 405.7 | 250.2 |
+| `HashSet<int>` x100, xxHash32 `Combine(e)` per element | 373.4 | 365.9 | 221.0 |
+| `HashSet<Colour>` x5 (an enum), raw sum | 8.9 | 8.7 | 5.1 |
+| `HashSet<Colour>` x5, generated | 22.4 | 22.8 | 15.5 |
+
+The finalization costs 2.0 to 2.6 ns per element on Skylake-SP and 1.6 ns on the N2: a set of 100 ints goes from 150
+to 350 or 410 ns, and from 90 to 250 on the N2. That is the price of not colliding by construction, and it is paid
+only by sets whose elements are a single unseeded word. For this one-word case the old xxHash32 round is level with
+the fold: 7% slower on .NET 10 x64, 10% faster on .NET 11 x64 and 12% faster on the N2 (one `mul`-pair and an
+avalanche with three loaded secrets against four 32-bit multiplies by immediates). The branch uses the fold, for one
+path; the same trade shows on `Dictionary<SkuId, int>` on the N2 (§1.18), and §1.21 compares a third option.
+
+**Outcome: fixed (a defect against the stated design), at a measured cost.**
+
+### 1.20 `DateTimeOffset` sequences, and the final build on the string shapes
+
+**`DateTimeOffset[]`.** The SIMD sweep found its hash 6 to 8 times a hand loop, because each element finished three
+hashes: `Combine(Hash(Ticks), Hash(Offset.Ticks))`. On this branch the element hash is one stream of two 64-bit
+words, `Combine64(Ticks, Offset.Ticks)`, which the stream change gave for nothing (commit `61eae0c`). 100 elements
+behind `IReadOnlyList<DateTimeOffset>`, nanoseconds (`p8-net10.0.zip`, `--filter '*SetBench*'`; `hand loop` is
+`h * -1521134295 + e.GetHashCode()`):
+
+| | .NET 10.0.16, Skylake-SP | .NET 11.0.1, Skylake-SP | .NET 10.0.16, N2 |
+|---|---|---|---|
+| before: three hashes per element | 1,452.4 | 1,429.7 | 763.9 |
+| generated now: one fold per element | 434.3 | 400.8 | 247.8 |
+| hand loop | 151.6 | 149.6 | 53.4 |
+
+3.1 to 3.6 times faster than before; still 2.7 to 2.9 times the hand loop on x64 and 4.6 on the N2, which is one
+seeded fold and avalanche per element feeding one xxHash32 round against the runtime's xor of two words. **Stuck.**
+
+**The final build on shapes with strings** (same payload, `--filter '*W_Texts2*' '*W_Customer*' '*W_Mixed12*'
+'*W_Money*'`; `generated` is `a1d4f8d`, which calls the string hash out of line only where a stream has two or
+more strings). Throughput, nanoseconds per hash:
+
+| Object | old stream by hand | new stream, strings inlined | new stream, strings called | generated (`a1d4f8d`) |
+|---|---|---|---|---|
+| .NET 10.0.16, Skylake-SP: 2 strings | 51.97 | 52.36 | 35.00 | 34.97 |
+| Customer | 52.75 | 58.71 | 41.51 | 39.76 |
+| 12 mixed (3 strings) | 71.79 | 58.00 | 58.06 | 57.73 |
+| `Money` (1 string) | 23.59 | 21.61 | 20.94 | 21.54 |
+| .NET 11.0.1, Skylake-SP: 2 strings | 35.55 | 33.35 | 35.56 | 34.74 |
+| Customer | 52.13 | 40.09 | 41.47 | 39.28 |
+| 12 mixed (3 strings) | 71.58 | 55.56 | 56.99 | 56.13 |
+| `Money` (1 string) | 23.19 | 19.81 | 20.29 | 23.82 |
+| .NET 10.0.16, N2: Customer | 25.58 | 43.75 | 24.84 | 23.67 |
+
+With the selection in place the generated Customer hash is 0.75 of the old stream on Skylake-SP on both runtimes
+(39.8 and 39.3 against 52.8 and 52.1 ns) and 0.93 on the N2, where the inlined form had been 1.7; two strings alone
+take 35 ns on .NET 10 as on .NET 11. `Money` on .NET 11 is 4 ns slower generated than by hand in this run and level
+on .NET 10; the by-value copy of §1.14 D is in that path and its cost moves between builds, so it is not chased
+further here.
 
 ## 2. SIMD sweep
 
@@ -953,11 +1012,13 @@ project, `payloads\` its builds, `results\` the downloaded reports); a table is 
 every class of the earlier ones, and the early zips were deleted for disk space: `probe5-net10.0.zip` reproduces every
 .NET 10 and .NET 11 table, `probe2-<tfm>.zip` the .NET 8, .NET 6 and .NET Framework ones.
 
-**Integrated on `perf/simd`** (all tests passing on every target, see 2.10b for the scenario suite): 2.2, the
-pre-check of 2.4, 2.5 and 2.6 in commit `7cb9bed`; the reference-type stream of 2.8, limited to .NET 10 targets, in
-`7cb9bed` and `1de5a19`; the sort-free pairing of 2.10a in `43c74ee`. `ade71a1` adds the benchmark class of 2.10b,
-`118dd07` and `3977cd8` update `docs/Implementation.md`. Everything else is probe-only. The branch is based on
-`main` at `2860971`, before the `net11.0` asset.
+**Integrated on `perf/simd`** (rebased onto `main` at `df516df`, which has the `net11.0` asset; all tests passing
+on every target including the net11.0 legs; see 2.10b for the scenario suite): 2.2, the pre-check of 2.4, 2.5 and
+2.6 in commit `e6d0e8a`; the reference-type stream of 2.8 in `e6d0e8a`, `b2dadfa` and `8b720f9`, for targets from
+.NET 10 on; the sort-free pairing of 2.10a in `e485a41`; the fix for blocks above 2 GB (2.1) in `f60a3b2`.
+`4ceade5` adds the benchmark class of 2.10b; `f59da1a` and `40beeb1` update `docs/Implementation.md`. Everything
+else is probe-only. Commit hashes quoted further down are from before the rebase: `7cb9bed` is now `e6d0e8a`,
+`1de5a19` is `b2dadfa`, `43c74ee` is `e485a41` and `3977cd8` is `40beeb1`.
 
 ### 2.1 Where vectors are already reached, and where they are not
 
@@ -974,8 +1035,12 @@ pre-check of 2.4, 2.5 and 2.6 in commit `7cb9bed`; the reference-type stream of 
   block with scalar code. No build has a 512-bit path.
 - The netstandard2.1 and net5.0 assets have no `DeepEqualsBlocks`, so there even the equality of a `double[]` is an
   element loop, although the byte compare needs no package.
-- `MemoryMarshal.AsBytes` multiplies the length checked: a bit-block sequence above 2 GB of data throws
-  `OverflowException` in `BlockEquals` and `HashBlock`. Not fixed here.
+- `MemoryMarshal.AsBytes` multiplies the length checked: a bit-block sequence above 2 GB of data threw
+  `OverflowException` in `BlockEquals` and `HashBlock`. Fixed on the branch: both take such a block in pieces of 2^30
+  bytes, the compare piece by piece and the hash through the streaming form of XxHash3, which returns the one-shot
+  value, so no hash changes. Verified through internal overloads that take the piece size, with pieces of 1 to 1,024
+  bytes over blocks of 0 to 300 elements of 8, 12 and 16 bytes, on every test target and all three package versions;
+  not run against an actual 2 GB array.
 
 ### 2.2 The numerics aggregates in sequences: stuck
 
@@ -1208,8 +1273,9 @@ there than on .NET 10 by 11 to 29%. Broadwell on .NET 11 agrees: 1,412 generic, 
 .NET 11 it is 530 bytes with a `call Marvin:ComputeHash32` per element, and the length and the queue are kept on the
 stack around that call and reloaded each iteration. On .NET 8 the generic form is 7 to 9% above a
 non-generic loop (Skylake 1,384 against 1,288, N2 903 against 831); the `Streaming` form was not measured there.
-Integrated accordingly (commit `1de5a19`): a span of reference-type elements is hashed by a `Streaming` loop in the
-generated core only when the target's core library is version 10, and through `HashSpan` on every other target; both
+First integrated for .NET 10 targets only; *revised again in 2.10b*, where builds that target `net11.0` show the
+generated loop ahead on .NET 11 too. As it stands a span of reference-type elements is hashed by a `Streaming` loop
+in the generated core when the target's core library is version 10 or later, and through `HashSpan` below that; both
 return the same value.
 
 **`Combine` at every arity, words gathered from fields** (`Vector128.Create(o.F0, o.F1, o.F2, o.F3)` per round, then
@@ -1392,7 +1458,9 @@ N2, .NET 11.0.1:
 
 N2 agrees with x64: the table is behind the sort at 4 keys (26 against 16 net of the copy), level at 8, 1.7 to 3.2
 times faster from 16 to 256, 8 times at 1,000 and 14 times at 10,000. The sort itself costs N2 about 13 ns a key at
-1,000 where it costs the Xeons 45. A Skylake run on .NET 11 is queued again (the first landed on Broadwell).
+1,000 where it costs the Xeons 45. Skylake on .NET 11.0.1 repeats its .NET 10 table: the sort 63, 108, 240, 522,
+1,096, 1,992, 5,665, 89,613 and 1,467,133 ns from 4 to 10,000 keys, the table 33, 65, 138, 239, 421, 626, 1,653, 6,871
+and 135,229, the compress quicksort 50,719 at 1,000 and 786,192 at 10,000.
 
 1. **Sorting less** (the 32-bit hash as the key, the index as a separate item array): slower than sorting the packed
    64-bit keys at almost every size (0.9 to 2.0 times its time). A keyed sort moves two arrays; the packed key already is the layout
@@ -1537,8 +1605,28 @@ on .NET 10. N2 confirms every row of the table above on both runtimes.
 The `string[]` and Tree hash rows matter for 2.8: these builds target `net10.0`, so they contain the `Streaming`
 loop for reference elements, and on .NET 11 they are still ahead of `main`'s generic `HashSpan` by 9 and 23% on N2.
 That is the generated code itself, and it disagrees with the probe of 2.8, where the hand-written `Streaming` loop
-lost on .NET 11. Builds that target `net11.0` with each form are queued to settle whether the loop should be limited
-to .NET 10 targets.
+lost on .NET 11.
+
+*Settled with builds that target `net11.0`*, one emitting `HashSpan` for reference elements and one the `Streaming`
+loop, on .NET 11.0.1 (payloads `gateA-net11.0.zip` and `gateB-net11.0.zip`, filter on the `GetHashCode` rows below;
+both x64 tasks landed on Broadwell), generated nanoseconds, `HashSpan` → loop:
+
+| Scenario | Broadwell | N2 |
+|---|---|---|
+| TreeNode x585 (Tree) hash | 11,565 → 9,013 | 7,507 → 5,750 |
+| `string[]` x100 hash | 1,300 → 1,367 | 731 → 664 |
+| `IReadOnlyList<OrderLine>` x100 hash | 3,493 → 3,515 | 1,573 → 1,623 |
+| Order hash | 1,067 → 1,122 | 534 → 543 |
+| TreeNode x585 (Graph) hash, a shallow hash of eight children | 60.8 → 59.4 | 24.6 → 29.2 |
+
+The loop is 22 to 23% ahead where the element hash is a real call into another core, on both processors; a list
+of strings is 9% ahead on N2 and 5% behind on Broadwell, unresolved; the rest is level. So the gate of 2.8 was wrong
+to stop at .NET 10: the probe's `Streaming` loop lost on .NET 11 because the string hash stopped being inlined into
+that particular loop, which the generated code never relied on. The last row is the one loss, on N2 on both
+runtimes (25.0 → 29.4 on .NET 10): a container whose element is in its own cycle hashes its elements shallowly, a
+count or a few words, and for so cheap an element hash the unrolled generic loop is the better form. Integrated:
+the loop is emitted for targets whose core library is version 10 or later, except for a container whose element
+is in its own cycle.
 
 ### 2.11 JIT and runtime candidates
 
@@ -2714,6 +2802,21 @@ official 11.0.1 runtime.
 | `New-Payload.ps1 -Name p -Overlays base,x` | the probe's build output plus `overlays\base` and `overlays\x`, zipped |
 | `Invoke-AB.ps1 -Job deq-jit-p -Zip p.zip -Filter '*C*' [-Nodes ...] [-Net11]` | one Batch task per node that runs the filter on each runtime in turn, several rounds, and prints them side by side |
 | `Show-AB.ps1 -Job deq-jit-p` | the table again |
+| `Test-Repo.ps1 -Jit x:Checked` | the repository's three test suites on the patched runtime, as shipped and with every method forced through the optimizer |
+| `Invoke-Spmi.ps1 -Diff x` | SuperPMI asm diffs of a candidate against the base over the published method collections |
+
+**SuperPMI works here.** The JIT team's standard evidence for a change is the difference in generated code over
+recorded compilations ("method contexts"). The tools build in 1 min 21 s (`-subset clr.spmi`), and the published
+collections are keyed by the JIT-EE interface version, which the pinned commit shares with a published set
+(22 files for Windows x64, 5.8 GB compressed). Three are used below: `benchmarks.run_pgo` (78,783 contexts),
+`libraries.pmi` and `realworld`. A replay of one collection against two Checked JITs takes 1 to 3 minutes on this
+machine. It measures code size, instruction count and the JIT's own cost estimate (PerfScore), not time.
+
+**Tests on a patched runtime.** `dotnet test` starts its host with the `dotnet` it was launched from, so the suites
+run on a private runtime only from a root that also holds an SDK: SDK 11.0.101 and the daily in one folder, with the
+candidate's files copied over the daily's, and `DOTNET_ROLL_FORWARD=LatestMajor` so that the SDK, the compiler, the
+generator and the tests all run on the patched JIT. A listing that only a Checked JIT prints confirmed that the test
+host really uses it.
 
 `stock` is the pinned daily, `net11` the official 11.0.1 runtime, `base` the unpatched local build. The probe
 (`lab\Probe`, `net11.0`, run on .NET 12 by roll-forward) has one class per candidate: the minimal methods, benchmarks
@@ -2909,6 +3012,22 @@ G_M000_IG04:
        add      rcx, 8
        dec      r10d
        jne      SHORT G_M000_IG04
+```
+
+`Fold3Arg`, the first of its three folds, before (the listing of 3.9.1) and after:
+
+```asm
+G_M000_IG04:                                        G_M000_IG03:
+       mov      rdx, qword ptr [rsp+0x20]  ; a             ...
+G_M000_IG05:                                               lea      esi, [r9+0x01]
+       ...                                                 mov      edx, esi
+       mov      rsi, rdx                                   xor      rax, qword ptr [rcx+8*rdx+0x10]  ; a in rax
+       xor      rsi, qword ptr [rcx+8*rbx+0x10]            mov      rdx, rbx
+       mov      rdx, r11                                   mulx     rdx, rdx, rax
+       mulx     rdx, rdx, rsi                              imul     rax, rbx
+       imul     r11, rsi                                   xor      rax, rdx
+       xor      rdx, r11
+       mov      qword ptr [rsp+0x20], rdx  ; a
 ```
 
 `Fold3Arg` and `Fold3ArgSpan`: the three accumulators in `rax`, `r8`, `r10`, stack references in the method 5 to 0,
