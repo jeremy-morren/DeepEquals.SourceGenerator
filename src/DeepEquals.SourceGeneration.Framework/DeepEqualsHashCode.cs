@@ -204,6 +204,13 @@ public static partial class DeepEqualsHashCode
     /// Marvin implementation in the netstandard2.0 asset, where .NET Framework's non-randomized hash would let crafted keys
     /// hit the collision cap.
     /// </summary>
+    /// <remarks>
+    /// Never inlined. Left to itself the JIT inlines this and <see cref="string.GetHashCode()"/> down to the Marvin loop,
+    /// and a hash core that holds two such loops runs slower than one that calls this twice: two 12-character strings
+    /// hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20 on a Neoverse N2, .NET 10
+    /// (docs/Performance.md 1.13). One string costs the same either way.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Hash(string? value)
     {
         if (value is null) return 0;
