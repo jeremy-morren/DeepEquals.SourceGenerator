@@ -710,11 +710,33 @@ internal sealed class Emitter
     /// One word of a member, product or entry hash stream: an <c>int</c> expression, or a <c>ulong</c> expression when
     /// <paramref name="Wide"/>. A leaf of 64 bits is one wide word and a 16-byte leaf two, read at their own width.
     /// </summary>
-    private readonly record struct HashWord(string Expression, bool Wide)
+    private readonly record struct HashWord(string Expression, bool Wide, bool IsString = false)
     {
         public static HashWord Narrow(string expression) => new(expression, false);
 
         public static HashWord Of64(string expression) => new(expression, true);
+
+        /// <summary>The 32-bit hash word of a value of <paramref name="type"/>, marked when it is a string's hash.</summary>
+        public static HashWord Of(TypeModel type, string expression) =>
+            new(expression, false, type is { Kind: TypeKind.Leaf, LeafRule: LeafRule.String });
+    }
+
+    private static readonly string StringHashCall = $"{KnownTypes.DeqHashCode}.Hash(";
+
+    /// <summary>
+    /// A stream that hashes two or more strings calls the string hash out of line. Inlined, each is the runtime's Marvin
+    /// loop, and on .NET 10 a hash core holding two such loops takes about one and a half times as long as one that
+    /// calls twice (docs/Performance.md 1.13). A single string's hash stays inlinable: it costs the same either way,
+    /// less the call.
+    /// </summary>
+    private static List<HashWord> StringsOutOfLine(List<HashWord> words)
+    {
+        if (words.Count(w => w.IsString) < 2)
+            return words;
+
+        return words.Select(w => w.IsString && w.Expression.StartsWith(StringHashCall, StringComparison.Ordinal)
+            ? w with { Expression = $"{KnownTypes.DeqHashCode}.HashOutOfLine(" + w.Expression.Substring(StringHashCall.Length) }
+            : w).ToList();
     }
 
     /// <summary>
@@ -726,7 +748,7 @@ internal sealed class Emitter
         if (words.Count == 0)
             return "1";
 
-        var inputs = Pack(words);
+        var inputs = Pack(StringsOutOfLine(words));
         while (inputs.Count > MaxCombineArity)
         {
             // One round of grouping: each group of at most MaxCombineArity inputs becomes a nested call, whose 32-bit
@@ -1149,7 +1171,7 @@ internal sealed class Emitter
                         else if (m.Access == MemberAccess.Direct && leaf.LeafRule is LeafRule.Guid or LeafRule.Decimal)
                             Bits128(read, leaf.LeafRule == LeafRule.Guid ? "Guid" : "Decimal", words);
                         else
-                            words.Add(HashWord.Narrow(LeafHash(leaf, read)));
+                            words.Add(HashWord.Of(leaf, LeafHash(leaf, read)));
                     }
 
                     return Combine(words);
@@ -1242,7 +1264,7 @@ internal sealed class Emitter
 
         var single = HashOrOmit(type, value, level, sameScc, reference);
         if (single != null)
-            words.Add(HashWord.Narrow(single));
+            words.Add(HashWord.Of(type, single));
     }
 
     /// <summary>
@@ -2868,13 +2890,20 @@ internal sealed class Emitter
     /// The hash of one set element or dictionary pair. Matching uses the fingerprint of each part; the container's own
     /// hash at <paramref name="level"/> uses the component rule, like every other edge.
     /// </summary>
+    /// <remarks>
+    /// The container sums its entry hashes, so an entry hash that enters the sum is always the result of a seeded,
+    /// finalized stream: a sum of raw words is linear, and <c>{1, 4}</c> would hash like <c>{2, 3}</c> under every seed.
+    /// A set element of one 32-bit word therefore goes through the stream too. The exceptions need none: a string's
+    /// hash is already seeded per process, and a matching fingerprint is never summed into a hash, only sorted and
+    /// compared.
+    /// </remarks>
     private string EntryHash(TypeModel container, TypeModel key, TypeModel? value, string entry, bool forMatching, int level = 1)
     {
         var words = new List<HashWord>();
         if (value is null)
         {
             EntryWords(key, entry, forMatching, level, container.ElementIsSameScc, $"{entry}w", words);
-            return words is [{ Wide: false } only] ? only.Expression : Combine(words);
+            return words is [{ Wide: false } only] && (forMatching || only.IsString) ? only.Expression : Combine(words);
         }
 
         EntryWords(key, $"{entry}.Key", forMatching, level, container.KeyIsSameScc, $"{entry}k", words);
@@ -2892,7 +2921,7 @@ internal sealed class Emitter
         if (part.Kind == TypeKind.Leaf && WideLeafWords(part, value, local, words))
             return;
 
-        words.Add(HashWord.Narrow(forMatching 
+        words.Add(HashWord.Of(part, forMatching 
             ? FingerprintWord(part, value) 
             : HashOrOmit(part, value, level, sameScc) ?? "0"));
     }
