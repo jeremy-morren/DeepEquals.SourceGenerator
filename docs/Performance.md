@@ -9,6 +9,7 @@ build on, in particular §2.1 (a 64-bit hash stream that was slower and was remo
 - [2. SIMD sweep](#2-simd-sweep)
 - [3. System.HashCode](#3-systemhashcode)
 - [4. JIT lab](#4-jit-lab)
+- [5. Oddities](#5-oddities)
 
 **How the numbers are taken.** Nothing is timed on the development machine. Every number comes from Azure Batch nodes
 running BenchmarkDotNet in process:
@@ -3047,9 +3048,10 @@ scalar reference, which is the correctness test for a patched JIT.
 Checked cross-targeting JIT loaded as an alt-JIT (`DOTNET_AltJit=<methods>`, `DOTNET_AltJitName`,
 `DOTNET_RunAltJitCode=0`) compiles the chosen methods, prints the listing and discards the code:
 `clrjit_universal_arm64_x64.dll` gives ARM64 code, and `clrjit_win_x64_x64.dll` in that mode enables every x64
-instruction set, AVX-512 included. That gives code to read, not to time. **An ARM64 timing of a patched JIT is not
-available here**: it needs a Linux ARM64 `libclrjit.so`, which cannot be built on this machine (no ARM64 C++ tools, no
-Linux cross toolchain), so ARM64 results in this section are listings only.
+instruction set, AVX-512 included. That gives code to read, not to time. **ARM64 timing** needs a Linux ARM64
+`libclrjit.so`; an earlier version of this section said that could not be built here, which was wrong: it is
+cross-compiled in Docker, in the container the runtime's own pipelines use, and 4.12 has the build, its null
+experiment on the ARM64 node and the candidates' ARM64 numbers.
 
 **Batch.** The shared submit script took a runtime as a channel, an exact release version or "newest daily"; it now
 also takes an exact pre-release version, so every node installs the same daily. With a payload that holds
@@ -3131,15 +3133,19 @@ already fixed on `main` as of the pinned commit.
 |---|---|---|---|
 | 4.5 A vector rotation written as two shifts | `lab/vector-rotate` | `morph.cpp` | **stuck**: 10.5 to 27% on Skylake with AVX-512, the plain C# now equal to the hand-written intrinsic; no SuperPMI differences |
 | 4.6 A loop-carried variable spilled around `BigMul`, `DivRem` and `mulx` | `lab/mul-kills` | `lsrabuild.cpp`, `lsraxarch.cpp` | **stuck, both halves**: 2.6 times on a `Math.BigMul` sum, 1.85 times on a single `mulx` chain, 12 to 21% on three chains |
-| 4.7 A struct local read through `Unsafe.Add(ref x, constant)` lives on the stack | `lab/unsafe-add-fold`, `lab/promote-addr` | `importercalls.cpp`, `lclvars.cpp` | the fold **stuck** (0.56 where reads match the fields, six methods differ in SuperPMI); the promotion change gives 0.54 to 0.66 on the library's decimal compare and is **unresolved** as a general change |
+| 4.7 A struct local read through `Unsafe.Add(ref x, constant)` lives on the stack | `lab/unsafe-add-fold`, `lab/promote-addr` | `importercalls.cpp`, `lclvars.cpp` | the fold **stuck**, with a caution (0.56 on x64 and a factor of 6 on ARM64 where reads match the fields; also removes the by-value struct copy of 1.14 D, 9% on x64 and a factor of 3.4 on ARM64; alone it costs a two-word read of a copied decimal 3 to 13%); the promotion change gives 0.54 to 0.66 on the two-word compare and is **unresolved** as a general change |
 | 4.8 A balanced tree of additions is flattened into a chain | `lab/keep-add-tree` | `morph.cpp` | **did not stick**: 4% faster over loads, 11.6% slower over products |
 | 4.9 `HashCode.AddBytes` with its accumulators in locals | `lab/hashcode-addbytes` | `HashCode.cs` (CoreLib) | **sticks from 256 bytes (6 to 11%, 20% after queued values), not as written**: 19 to 20% slower at 15 and 16 bytes |
 | 4.11 A 64-bit constant rebuilt at every use on x64 | `lab/const-cse64` | `optcse.cpp` | **stuck on the minimal loop** (2.8 times), small two-sided SuperPMI differences; other loops move both ways by amounts the Skylake nodes cannot resolve |
+| 4.12 ARM64: a 64-bit constant that needs four instructions (1.14 C) | `lab/arm64-const-literal` | `codegenarm64.cpp` | **stuck** (ARM64 only): 32% on a hash with ten constants on a Neoverse N2, ahead of loading them from statics |
 | 4.10 Not patched | | | getter copy before an unrolled `SequenceEqual`; two inlined string hashes; `Array.Sort`; `SequenceEqual<T>` for date types |
 
 The branches are one commit each on `lab/base` (`lab/promote-addr` is one commit on `lab/unsafe-add-fold`), and all
 merge onto the tip of `main` of 24 December without conflict. `lab/pr139004` is the upstream pull request of 4.6,
-applied for the test only. ARM64 timing of the candidates that reach ARM64 code is in 4.12.
+applied for the test only. ARM64 timing of the candidates that reach ARM64 code is in 4.12, and 4.13 answers
+whether any of this speeds up decimal equality. `lab/arm64-const-literal` was added after the others (one commit on
+`lab/base`, merges onto the same `main` cleanly); no other branch has gained a commit since it was first recorded
+here.
 
 ### 4.5 A vector rotation written as two shifts
 
@@ -3214,8 +3220,8 @@ differences in any of the 400,627 (106 contexts could not be replayed by either 
 the collecting machines compiled; a vector rotate written as shifts is rare in them, so this says the patch touches
 nothing it should not, not how often it would fire.
 
-**Outcome: stuck.** What a pull request would still need: the ARM64 half timed (here it is a listing only; 2.8
-measured the same hand-written form 9% faster on a Neoverse N2), a JIT test for the recognized and the rejected
+**Outcome: stuck, on both architectures.** The ARM64 half is timed in 4.12 (8.7% and 11.5% on a Neoverse N2, equal
+to the hand-written form). What a pull request would still need: a JIT test for the recognized and the rejected
 shapes, and the rest of the collections.
 
 ### 4.6 A loop-carried variable is spilled around `BigMul`, `DivRem` and `mulx`
@@ -3334,17 +3340,34 @@ processes per JIT, default tiering, job `deq-jit-ab4`:
 chain the loop runs 1.85 times faster; with three chains, 12 to 21%, in line with the 23 to 41% that 3.9.1 measured
 on a whole byte hash.
 
-**SuperPMI**, `benchmarks.run_pgo` (78,783 contexts): 31 methods differ, 25 smaller and 6 larger, 381 bytes less
-code in all; by the JIT's own cost estimate 11 improve, 11 regress and 9 are level, between -7.3% and +4.9%. The
+**SuperPMI**, three collections, 400,627 contexts: 64 methods differ, 54 smaller, 9 larger and one the same size,
+1,311 bytes less code in all. In `libraries.pmi` (291,960 contexts) 29 differ and 25 of them improve by the JIT's
+own cost estimate, between -8.0% and +1.2%; in `realworld` (29,884) four differ and all four improve, up to -13%;
+in `benchmarks.run_pgo` (78,783) 31 differ, 25 smaller and 6 larger, 11 improving by the estimate, 11 regressing
+and 9 level, between -7.3% and +4.9%. In that last collection the
 largest size changes are `BigIntegerCalculator.DivideGuessTooBig` (-26%, an argument that sat on the stack around a
 `BigMul` now stays in a register), `Decimal.DecCalc.VarDecCmpSub` (-15%) and `Decimal.op_GreaterThan` (-13%): decimal
 comparison scales its operands through `BigMul`. The largest growth is +2.9% (`ArraySortHelper<T>.InsertionSort`).
 The regressions were not examined one by one.
 
+**On the library's 64-bit hash, end to end: nothing measurable.** The 64-bit stream of section 1 (branch
+`perf/hash64`) is a real user of `Math.BigMul` and `mulx` in generated hash cores. Of the 76 methods its downstream
+context compiles, the patch changes five (`GetHashCode_Money` stack references 3 to 0, `GetHashCode_OrderLine` 3 to
+0, `GetHashCode_Invoice` and `GetHashCode_Person` 2 to 0, `HashMembers_Order` 4 to 2), so the spill is in the
+library's own cores. The scenario benchmarks of that branch (`Generated_GetHashCode`, all sixteen scenarios, the
+repository's short-run configuration, three alternating processes per JIT, Xeon E5-2673 v4, job `deq-jit-hash64`)
+do not show it: `record struct Money` 14.80 ns to 14.05 by the fastest process (0.95, with the base's three
+processes at 14.8 to 15.6 and the patched ones at 14.1 to 14.7), Invoice and Person 0.98, Order 1.04, every other
+scenario between 0.97 and 1.08. A hash core runs its multiplies once per call with nothing carried from one to the
+next, so a spilled word costs a store and a load beside a string hash, not a stall on a chain. The patch matters
+for loops over a widening multiply (a byte hash, a checksum, big-number arithmetic), not for these cores.
+
 **Outcome: stuck, both halves.** The `BigMul` and `DivRem` kill is the plainer one (it restores what `GT_MULHI` and
 `GT_DIV` always declared); the `mulx` preference is a heuristic and is the part a reviewer may want as its own
-change. Still to do for a pull request: the other collections, and Linux x64, where RDX is an argument register
-too.
+change. The repository's three test suites pass on the Checked build, as shipped and with every method forced
+through the optimizer. Still to do for a pull request: the remaining collections, and Linux x64, where RDX is an
+argument register too. On the runtime's own decimal comparison, which SuperPMI showed shrinking, see 4.13: smaller
+code, no gain in time that could be shown.
 
 ### 4.7 A struct local read through `Unsafe.Add(ref x, constant)` lives on the stack
 
@@ -3497,9 +3520,66 @@ the patched JIT (a query the recorded compilation never made). So the heuristic 
 about equal numbers, with larger improvements than regressions: the profile of a change that needs its regressions
 read one by one before it is proposed.
 
-**Outcome: the fold stuck** (small, safe, six methods, a clear gain where it applies). **The promotion change is
-real for the library's shape (0.54 to 0.66) and unresolved as a general change**: one unexplained loss, and a
-two-sided SuperPMI result. For the repository it confirms the existing rule (read wide auto-properties in place)
+**The fold also removes the by-value argument copy of 1.14 D.** That entry's shape, a struct passed by value to an
+inlined method that takes its address and reads a decimal inside it word by word, is the same root cause: the
+words are read with `Unsafe.Add(ref word, 1)`, `2` and `3`, so the inlined argument's local is address exposed and
+has to exist in memory. Repro in the probe (`ByValueArg.HashByValue`, a `readonly record struct MoneyR(decimal,
+string)` hashed through `ByValue(MoneyR o) => Core(in o)`). Base, .NET 11.0.1 the same:
+
+```asm
+       sub      rsp, 24
+       vxorps   xmm4, xmm4, xmm4
+       vmovdqa  xmmword ptr [rsp], xmm4          ; zero the slot
+       xor      eax, eax
+       mov      qword ptr [rsp+0x10], rax
+       vmovdqu  xmm0, xmmword ptr [rcx+0x10]     ; copy 24 bytes
+       vmovdqu  xmmword ptr [rsp], xmm0
+       mov      rax, qword ptr [rcx+0x20]
+       mov      qword ptr [rsp+0x10], rax
+       imul     eax, dword ptr [rsp+0x08], 0x...  ; and read the words back
+       ...
+       imul     ecx, dword ptr [rsp+0x0C], 0x...
+```
+
+With `lab/unsafe-add-fold` alone (the promotion change adds nothing here: the listings are identical):
+
+```asm
+       add      rcx, 16
+       mov      rax, gword ptr [rcx]             ; the string
+       mov      edx, dword ptr [rcx+0x08]        ; the decimal's four words, from where they are
+       mov      r8d, dword ptr [rcx+0x0C]
+       mov      r10d, dword ptr [rcx+0x10]
+       mov      ecx, dword ptr [rcx+0x14]
+       imul     edx, edx, 0x...
+       ...
+```
+
+No frame, no zeroing, no copy: the struct is not regular-promotable (it holds a struct field), so once its address
+no longer escapes, physical promotion splits it into exactly the five pieces that are read. The by-reference form
+(`HashByRef`) differs only in folding each read into its multiply. The upstream items 1.14 D cites (#133832, #133833, #133880) were not checked
+against it; whatever they do, this copy has a one-line cause.
+
+256 such hashes a call, nanoseconds, three alternating processes per JIT without tiering, Xeon Platinum 8171M
+(job `deq-jit-ab6`): by value 1,154, 1,152, 1,147 under the base and 1,042, 1,042, 1,045 with the fold (**0.91**;
+the promotion change the same, 1,040), by reference 1,041, 1,039, 1,038 and 1,039, 1,041, 1,039 (1.00). With the
+fold the by-value form costs exactly what the by-reference form does, and the control did not move, so this 9% is
+one of the few small x64 differences here that can be trusted. On ARM64 the same copy costs a factor of 3.4 (4.12).
+
+Over all three collections (400,627 contexts) the fold changes 14 methods, 69 bytes less code, with cost estimates
+between -13% and +16%; the promotion change 4,841 methods, 7,988 bytes less code, 1,913 improving by the estimate
+and 928 regressing, between -8.2% and +2.9%. The repository's three test suites pass on the Checked build with both
+patches, as shipped and with every method forced through the optimizer.
+
+**Outcome: the fold stuck, with one caution; the promotion change is unresolved as a general change.** The fold
+is small and its gains are large where it applies: 0.56 on x64 and a factor of 6 on ARM64 for a copied decimal read
+at its field widths, 9% on x64 and a factor of 3.4 on ARM64 for a by-value struct argument, and 1.8 times on ARM64
+for the generated `Money` comparer (4.12, 4.13). The caution is 4.13's: for a copied decimal read as two 64-bit
+words the fold alone trades one 16-byte store for a store-forwarding stall, 3% on x64 and 13% on ARM64 in the
+dictionary scenario, and the promotion change is what removes it. The promotion change is real for the library's
+two-word compare (0.54 to 0.66 on x64, 0.49 to 0.79 on ARM64), costs 8% against the fold alone where the reads
+match the fields, costs Customer's `Equals` 10% on ARM64, and moves 4,841 methods in SuperPMI in both directions.
+The two loose ends of the x64 table above (the row that loses 30%, and the getter form timing below the in-place
+read) are with section 5. For the repository it confirms the existing rule (read wide auto-properties in place)
 and prices what a JIT fix would return to code that cannot.
 
 ### 4.8 A balanced tree of additions is flattened into a chain
@@ -3695,8 +3775,240 @@ be the constant taking a register in a loop that was already short of one, or pl
 **SuperPMI**, `benchmarks.run_pgo` (78,783 contexts): 154 methods differ, 96 smaller and 58 larger, 1,038 bytes less
 code in all; by the cost estimate 61 improve, 75 regress, 18 are level, all between -0.69% and +0.41%. Nothing
 on the scale the draft's reviewers worried about, the handles being untouched; and the estimate barely registers
-the repro's kind of win either.
+the repro's kind of win either. Over all three collections (400,627 contexts): 401 methods differ, 4,640 bytes less
+code, 183 improving by the estimate and 138 regressing, between -1.2% and +2.9%. The repository's three test suites
+pass on the Checked build, as shipped and with every method forced through the optimizer.
 
 **Outcome: stuck on the case it was written for; small and two-sided elsewhere.** As a proposal it is a narrower
 slice of a change upstream has already tried twice, so what it would need is what those lacked: the remaining
 collections, and timings on a machine where 5% can be read.
+
+### 4.12 ARM64: the lab on the Neoverse N2 node
+
+**The build.** `lab\Build-JitArm64.ps1 -Branch lab/x` cross-compiles `libclrjit.so` for linux-arm64 on this x64
+machine, in Docker, with nothing emulated: the container is the one the runtime's own pipelines use for that target
+at the pinned commit (`eng/pipelines/common/templates/pipeline-with-resources.yml`, `linux_arm64`:
+`mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-4.0-net12.0-cross-arm64`, pinned by digest in the script;
+it carries the ARM64 root file system and the build is
+`./build.sh -subset clr.jit -arch arm64 -cross -c Release` with `ROOTFS_DIR=/crossrootfs/arm64`). The Linux-side
+source and build tree are in a Docker named volume (`deq-jit-src`), not on the Windows file system; the Windows
+clone is mounted read-only and used as a git remote, and each branch is fetched at depth 1 (that clone is a
+blobless partial clone, and a depth-1 fetch asks only for files it has). The image is 8.6 GB; the first build took
+24 min 39 s on a busy machine, most of it the SDK download and package restore. Nothing was installed into any WSL
+distribution.
+
+**The cross-built JIT is the official one to within 32 bytes**: 3,562,816 bytes against 3,562,848 in the daily's
+linux-arm64 archive.
+
+**Null experiment** (as 4.3: the six `Null` kernels, official JIT against the unpatched cross-built one, three
+alternating processes each, one task). .NET 12 daily, Neoverse N2 (Azure Cobalt 100), Ubuntu 24.04, job
+`deq-jit-armnull`; the task's log shows `libclrjit.so` copied over the runtime's own and the process running from
+that copy:
+
+| Benchmark | base 1 | base 2 | base 3 | stock 1 | stock 2 | stock 3 | fastest base / fastest stock |
+|---|---|---|---|---|---|---|---|
+| `ScalarHash` | 2,215.6 | 2,213.6 | 2,213.1 | 2,246.4 | 2,214.6 | 2,214.2 | 1.000 |
+| `SystemHashCode` | 2,832.2 | 2,832.0 | 2,831.8 | 2,833.5 | 2,831.9 | 2,832.3 | 1.000 |
+| `BlockEquals` | 196.4 | 195.7 | 195.6 | 196.4 | 196.4 | 195.7 | 1.000 |
+| `StringHashes` | 1,016.7 | 1,016.7 | 1,016.8 | 1,016.8 | 1,017.0 | 1,016.7 | 1.000 |
+| `DictionaryLookups` | 2,727.5 | 2,729.2 | 2,729.4 | 2,728.5 | 2,726.9 | 2,728.5 | 1.000 |
+| `StructCompares` | 480.4 | 480.3 | 480.3 | 480.4 | 480.2 | 480.3 | 1.000 |
+
+**Outcome: it loads, and it is a fair baseline.** The two agree to the fourth digit, and so do the processes of one
+runtime: apart from one run of one row (1.5%) every row repeats within 0.4%, most within 0.1%. None of the
+two-speed behaviour of the x64 nodes appears here, so **on this node a difference of 1% is readable**, which makes
+it the better judge for any change that reaches ARM64 code, with one node and one task at a time as the price. The
+Linux half of the shared submit script (the overlay copies, an exact pre-release version through
+`dotnet-install.sh`) ran for the first time here and needed no change.
+
+**4.5 on ARM64: the vector rotation, stuck.** The lane round over 8,192 bytes as two shifts and an `or`, and with
+the hand-written `AdvSimd.ShiftRightAndInsert(acc << 13, acc, 19)`. Nanoseconds per pass, Neoverse N2, three
+alternating processes per JIT, job `deq-jit-arm1`:
+
+| Benchmark | base | patched | patched / base |
+|---|---|---|---|
+| `V128_ShiftOr` (`uint` lanes) | 1,795.4, 1,795.6, 1,795.8 | 1,639.6, 1,639.1, 1,640.7 | **0.913** |
+| `V128_RotateIntrinsic` (hand-written `shl` + `sri`) | 1,639.6, 1,639.7, 1,639.5 | 1,639.4, 1,639.3, 1,639.2 | 1.000 |
+| `V128Long_ShiftOr` (`ulong` lanes, no multiply) | 1,345.4, 1,345.3, 1,345.7 | 1,190.0, 1,190.0, 1,190.1 | **0.885** |
+| `V128Long_RotateIntrinsic` | 1,189.9, 1,189.9, 1,189.5 | 1,189.7, 1,189.7, 1,189.5 | 1.000 |
+
+8.7% and 11.5% faster, to the nanosecond the speed of the hand-written form, with the controls at 1.000. This was
+the half of 4.5 that had only a listing.
+
+**1.14 C: a 64-bit constant that takes four instructions, loaded from read-only data instead. Stuck.** New
+candidate, ARM64 only, branch `lab/arm64-const-literal` (one commit, 24 lines in `codegenarm64.cpp`,
+`instGen_Set_Reg_To_Imm`). A constant none of whose four 16-bit pieces is zero or all ones costs `movz` and three
+`movk`, each waiting for the one before. The patch emits one PC-relative `ldr` from the method's read-only data in
+that case, which is what the JIT already does for floating-point and vector constants; constants that take three
+instructions or fewer, which includes every address, are unchanged, and so are the prolog and epilog. Repro
+(`ConstFold.Hash8Const`: eight words folded with ten distinct 64-bit constants, the shape of the hash in 1.14 C;
+`Hash8Loaded` is the same with the constants in static fields), before and after, from the alt-JIT:
+
+```asm
+movz    x3, #0xEB4F                      ldr     x3, [@RWD00]
+movk    x3, #0x27D4 LSL #16              eor     x1, x1, x3
+movk    x3, #0xAE3D LSL #32              ldr     x3, [@RWD08]
+movk    x3, #0xC2B2 LSL #48              eor     x2, x2, x3
+eor     x1, x1, x3                       umulh   x3, x1, x2
+movz    x3, #0x79F9                      ...
+movk    x3, #0x9E37 LSL #16
+movk    x3, #0x67B1 LSL #32
+movk    x3, #0x1656 LSL #48
+eor     x2, x2, x3
+umulh   x3, x1, x2
+```
+
+75 instructions to 45, 300 bytes of code to 180 plus 80 bytes of data. Nanoseconds per hash, Neoverse N2, three
+alternating processes per JIT, job `deq-jit-arm2`:
+
+| Benchmark | base | patched | patched / base |
+|---|---|---|---|
+| `Hash8_Const`, independent hashes | 7.11, 7.11, 7.11 | 4.83, 4.84, 4.83 | **0.680** |
+| `Hash8_Loaded` (constants in static fields; code unchanged) | 5.25, 5.25, 5.26 | 5.27, 5.25, 5.28 | 1.00 |
+| `Hash16_Const` | 11.74, 11.74, 11.73 | 8.02, 8.02, 8.02 | **0.683** |
+| `Hash16_Loaded` | 8.60, 8.62, 8.61 | 8.58, 8.61, 8.58 | 1.00 |
+| `Hash8_Const_Chained`, each hash feeding the next | 7.82, 7.81, 7.81 | 7.74, 7.75, 7.74 | 0.99 |
+| `Hash8_Loaded_Chained` | 7.53, 7.53, 7.53 | 7.53, 7.53, 7.53 | 1.00 |
+
+The base reproduces 1.14 C (folded constants 35% slower than loaded ones in throughput). The patch takes 32% off
+the constant form and puts it 7 to 8% *ahead* of loading from statics, whose address still has to be built with
+three instructions; the latency shape barely moves, as expected, since the constants were never on the dependency
+chain. For the library this reverses the reason 1.15 gives for holding the hash secrets in ordinary static fields
+"for ARM64's sake": on a runtime with this change `static readonly` secrets would be the faster spelling on ARM64
+as well. The probe's checks pass on the Checked cross JIT only as listings (the alt-JIT's code is not run); the
+run on the node above is the execution test, and it has no checked-JIT or test-suite run on ARM64 behind it yet.
+
+**SuperPMI on ARM64** (the cross-targeting Checked JITs replaying the published Windows ARM64
+`benchmarks.run_pgo` collection, 73,591 contexts): the vector rotation changes nothing; the constant change makes
+1,505 methods smaller and none larger, 26,352 bytes of code less in all (0.10%; each constant moved adds eight bytes
+of data that this count does not include). One method in fifty has such a constant.
+
+**4.7 on ARM64: the fold is worth far more here than on x64.** The same benchmarks as 4.7 (256 decimal compares
+a call) and 4.7's by-value struct argument (`ByValueArg`: 256 hashes a call), nanoseconds per call, Neoverse N2,
+two alternating processes per JIT, job `deq-jit-arm3`:
+
+| Benchmark | base | fold | fold + promotion | fold / base | both / base |
+|---|---|---|---|---|---|
+| `ByValueArg.Loop_ByValue` (1.14 D) | 1,548.8, 1,548.8 | 458.1, 458.2 | 458.1, 458.1 | **0.296** | **0.296** |
+| `ByValueArg.Loop_ByRef` (the same hash, no copy) | 528.5, 528.4 | 528.1, 527.8 | 526.6, 528.4 | 1.00 | 1.00 |
+| `Getter`, field widths | 1,443.7, 1,442.3 | 227.8, 227.8 | 247.6, 247.0 | **0.158** | **0.171** |
+| `ClassGetter`, field widths | 1,442.3, 1,444.2 | 239.1, 233.3 | 250.5, 249.8 | **0.162** | **0.173** |
+| `Getter`, two words | 279.8, 280.9 | 279.8, 280.3 | 221.9, 220.0 | 1.00 | **0.79** |
+| `ClassGetter`, two words | 453.2, 457.1 | 449.1, 452.1 | 222.6, 229.9 | 0.99 | **0.49** |
+| class field in place, two words (control) | 317.1, 316.6 | 321.9, 310.0 | 315.0, 315.1 | 0.98 | 1.00 |
+| `ClassGetter`, two words, every slot the same object | 427.6, 440.5 | 426.7, 410.2 | 209.8, 209.0 | 0.96 | **0.49** |
+| class field in place, the same | 282.3, 286.7 | 279.5, 285.7 | 281.2, 281.0 | 0.99 | 1.00 |
+
+- **Reading a copied decimal four bytes at a time costs 5.6 ns a compare on this processor, and the fold removes
+  it**: 1,443 ns to 228 for 256 compares, a factor of 6.3. The base copies the decimal with one 16-byte vector
+  store and reads it back with 4-byte loads; on the N2 those loads evidently cannot be forwarded from that store
+  (the two-word reads of the same copy, 280 ns, can). With the fold the local is promoted and nothing is stored.
+- **The by-value struct argument of 1.14 D costs a factor of 3.4 here** (1,549 against 458), where it was 9% on
+  x64. Same cause, same one-line fix; with it the by-value form is faster than the by-reference one.
+- The promotion change does on ARM64 what it did on x64 for the two-word compare (0.49 and 0.79), and it leaves
+  the field-width rows 8% behind the fold alone (247 against 228, 250 against 236): the same direction as the
+  unexplained x64 row of 4.7, at a quarter of the size. That is a real, small cost of handing the local to physical
+  promotion when regular promotion would have matched the reads, and it is now measured on a machine that can
+  resolve it.
+- The controls hold to 2%.
+
+**4.6 and 4.11 do not apply to ARM64**: the kills and the preference are for x64's implicit registers, and constant
+CSE is already on for ARM64 (the patch is inside `TARGET_AMD64`). 4.8 reaches shared code and was not run here:
+it did not stick on x64 and nothing about ARM64 suggests otherwise (3.9's table has both tree shapes level on N2).
+
+### 4.13 Does any of this speed up decimal equality?
+
+Two different things carry that name: the runtime's `decimal.Equals`, which compares values (1.50 equals 1.5), and
+the library's `DecimalEquals`, which compares the sixteen bytes. Each was measured on its real path.
+
+**The runtime's `decimal.Equals`, `==`, `CompareTo`, `>` under `lab/mul-kills`: no, not shown.**
+
+What the source says (`Decimal.DecCalc.cs`). `Equals` and `VarDecCmp` return before any arithmetic when either
+operand is zero or the signs differ. Otherwise they call `VarDecCmpSub`, which compares the words directly when the
+two scales are equal and only when the scales differ runs its scaling loop, two `Math.BigMul` per nine digits of
+scale difference. So of the cases below only "different scale" executes a `BigMul`. What the listings say: compiled
+without profile data `VarDecCmpSub` is byte-identical under the base and the patch (166 bytes); at the final tier,
+with the profile, it is 203 bytes with three stack references under the base and 172 with none under the patch,
+and the benchmark loop it is inlined into goes from 399 bytes to 339. That is the -15% SuperPMI reported in 4.6:
+real, and present only in the profile-shaped code.
+
+Time, 256 pairs a call, nanoseconds, .NET 12 daily, default tiering (the patch can only act on code the JIT
+recompiles, and the shipped `Decimal` is precompiled). Six alternating processes per JIT on the Xeon E5-2673 v4
+(job `deq-jit-dec2`); lowest and highest process of each:
+
+| Case | Reaches `BigMul` | base | patched | fastest patched / fastest base |
+|---|---|---|---|---|
+| `Equals`, same scale, equal | no | 1,015 to 1,124 | 968 to 1,027 | 0.95 |
+| `Equals`, different scale, equal | once | 1,845 to 1,926 | 1,733 to 1,863 | 0.94 |
+| `==`, different scale, equal | once | 1,853 to 1,943 | 1,678 to 1,773 | 0.91 |
+| `Equals`, different scale, unequal | once | 1,762 to 2,046 | 1,846 to 1,950 | 1.05 |
+| `Equals`, scales 12 apart | twice | 2,457 to 2,648 | 2,438 to 2,570 | 0.99 |
+| `CompareTo`, different scale | once | 1,795 to 1,951 | 1,754 to 1,938 | 0.98 |
+| `>`, different scale | once | 2,030 to 2,173 | 2,014 to 2,061 | 0.99 |
+| `Dictionary<decimal, int>` lookups, probe at another scale | once each | 5,576 to 5,925 | 5,713 to 6,131 | 1.02 |
+
+A first run of all thirteen cases with three processes each, on a Skylake node (job `deq-jit-dec1`), spread by 9 to
+48% between processes of one runtime and decided nothing; its different-sign and one-zero cases, which never reach
+`VarDecCmpSub`, moved as much as the others. In the six-process run two rows separate (`==` and `Equals` on equal
+values of different scale, 6 to 9% faster), but the row that executes no `BigMul` at all moves by 5% the same way,
+and two rows that do execute it do not move. A change confined to one multiply out of a 7 ns compare cannot be
+told from the layout of the loop around it on these machines. **Smaller code, no demonstrated gain in time.**
+
+**The library's `DecimalEquals` under 4.7's patches, on the real generated code: yes for one shape, no elsewhere,
+and the fold alone costs one shape.** The downstream scenarios built from the `jit-lab` worktree (the generator as
+on `main`), `Generated_Equals` and `Generated_GetHashCode`, the repository's short-run configuration; x64 with three
+alternating processes per JIT on a Xeon Platinum 8171M (job `deq-jit-gen1`), ARM64 with two on the Neoverse N2
+(job `deq-jit-arm4`). Fastest process of each, nanoseconds:
+
+| Scenario | x64: base / fold / fold + promotion | ARM64: base / fold / fold + promotion |
+|---|---|---|
+| `record struct Money`, `Equals` | 4.15 / 3.35 / 3.35 (0.81, 0.81) | 3.10 / 1.76 / 1.75 (**0.57**, **0.56**) |
+| `Dictionary<string, decimal>` x100, `Equals` | 1,775 / 1,832 / 1,780 (1.03, 1.00) | 944 / 1,066 / 904 (**1.13**, 0.96) |
+| Customer, `Equals` | 14.47 / 13.95 / 15.42 (0.96, 1.07) | 7.47 / 7.33 / 8.20 (0.98, **1.10**) |
+| Order, `Equals` | 625 / 626 / 631 | 334 / 342 / 320 (1.02, 0.96) |
+| Payload (object dispatch), `Equals` | 276 / 278 / 260 (1.01, 0.94) | 155 / 154 / 150 (1.00, 0.97) |
+| Invoice, Person, `Equals` | 24.0 / 24.3 / 23.5; 26.9 / 28.0 / 27.4 | 9.36 / 9.78 / 9.68; 11.63 / 11.65 / 11.60 |
+| every `GetHashCode` row (Money, Customer, Order, the dictionary, the list, Payload, Invoice, Person) | 0.98 to 1.02 | 0.99 to 1.01 |
+
+The ARM64 processes of one runtime agree to 1% on most rows and to 2 to 3% on the rest, so its ratios can be read; the x64
+rows are the short-run configuration on a Skylake node and anything within 10% of 1 there is noise (Money's
+base processes were 4.33, 17.90 and 4.15).
+
+- **Where the generator already reads the decimal in place, there is nothing to gain**: a class's decimal property
+  through `[UnsafeAccessor]` (Customer, and the decimals inside Order, Invoice and Person). Those rows do not move
+  with the fold. That is most generated decimal equality, by design (Future notes §2.2), so most of 4.7's 0.54 to
+  0.66 does not survive into the library: it was the price of a copy the generator had already stopped making.
+- **A struct compared by value through `IEqualityComparer<T>` still copied, and the fold fixes that**:
+  `record struct Money` through its generated comparer is 1.8 times faster on ARM64 (3.10 ns to 1.76) and reads 19%
+  faster on x64. The interface takes the two structs by value, the comparer passes them on by reference, and the
+  inlined `DecimalEquals` offsets a reference with `Unsafe.Add`; the listing of the calling method goes from 225
+  bytes with twelve stack references to 173 with none. This is 1.14 D again, in equality. The promotion change
+  adds nothing to it.
+- **The shapes that still take a copy the generator cannot avoid** are a dictionary's values (`e.Value` from the
+  enumerator, the `out` value of `TryGetValue`), an element from an `IReadOnlyList<decimal>` indexer or an
+  enumerator's `Current`, an unboxed `(decimal)x`, and a property that is not an auto-property. For those
+  **the fold alone is a loss on the library's two-word compare**: the dictionary scenario is 13% slower on ARM64
+  and 3% on x64. With the address no longer escaping, the copied decimal is promoted into its three fields, the
+  64-bit read that spans the first two makes the promotion dependent, and the copy becomes two 4-byte stores and an
+  8-byte one in front of an 8-byte load that covers both: the store-forwarding pattern of Future notes §2.2, where
+  the base had one 16-byte store. The promotion change removes it again (0.96 on ARM64, 1.00 on x64), which is the
+  strongest argument met so far for the two patches belonging together.
+- **The promotion change has a cost of its own in generated code**: Customer's `Equals` is 10% slower on ARM64 with
+  it (7.47 ns to 8.20, both processes) and reads 7% slower on x64, though no decimal copy is involved there;
+  which of its locals lost a useful regular promotion was not traced.
+- **The hashes do not move on either architecture**, although `GetHashCode_Money` lost five of its six stack
+  references (4.7): the copy there is one store the reads forward from, beside a string hash.
+
+**Answer.** `decimal.Equals`: no. `DecimalEquals`: yes where a struct that holds a decimal is compared by value
+through the comparer interface (1.8 times on ARM64, about 1.2 on x64, with the one-line fold); no where the member
+is read in place, which the generator arranges for most decimals; and for a decimal that arrives as a copy the
+fold needs the promotion change beside it or it loses 3 to 13%.
+
+## 5. Oddities
+
+Results in the sections above that were measured but not explained, taken one at a time: the IL the compiler emits,
+what each JIT phase makes of it, the machine code, and where that code lands in memory. Two kinds are kept apart: the
+same intent compiled to different machine code, which the JIT's own dump explains, and the same machine code running
+at different speeds, which only placement and the processor can explain.
+
+*No findings recorded yet.*
