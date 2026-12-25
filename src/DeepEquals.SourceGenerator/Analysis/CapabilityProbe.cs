@@ -60,10 +60,10 @@ internal static class CapabilityProbe
             HasFrameworkSameBytes: HasMethod(Find(compilation, KnownTypes.Collections), "SameBytes"),
             // From .NET 8: the offset as the whole minutes it is stored in.
             HasTotalOffsetMinutes: Find(compilation, "System.DateTimeOffset")?.GetMembers("TotalOffsetMinutes").Length > 0,
-            // Measured on .NET 10 only: there the generic span stream, shared code for every reference type, calls each
-            // element hash through a runtime lookup, and a streaming loop in generated code is 22 to 29% faster. .NET 11
-            // removes that cost, and the loop is the slower form there.
-            StreamReferenceSpans: coreMajor == 10);
+            // Measured on .NET 10 and .NET 11: the generic span stream, shared code for every reference type, reaches each
+            // element hash through a runtime lookup, and a streaming loop in generated code is ahead of it wherever the
+            // element hash is a real call (a list of objects under Tree: 22% on both). Earlier runtimes were not measured.
+            StreamReferenceSpans: coreMajor >= 10);
     }
 
     /// <summary>

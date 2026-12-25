@@ -2428,15 +2428,20 @@ internal sealed class Emitter
     /// <summary>
     /// Returns a container's hash over <paramref name="span"/>. Value-type elements go through <c>HashSpan</c>, which the
     /// JIT specializes and inlines the element hash into. For a reference type that generic loop is code shared by
-    /// every reference type, and on .NET 10 each element hash in it is an indirect call through a runtime lookup; the
-    /// same stream written here as a loop calls the element hash directly. Both forms produce the same value.
+    /// every reference type, and each element hash in it is an indirect call through a runtime lookup; the same stream
+    /// written here as a loop calls the element hash directly. Both forms produce the same value.
     /// </summary>
     /// <summary>Whether a span of <paramref name="element"/> is hashed by a loop in the generated core rather than through <c>HashSpan</c>.</summary>
-    private bool StreamsSpanOf(TypeModel element) => !element.IsValueType && _model.Capabilities.StreamReferenceSpans;
+    /// <remarks>
+    /// Not where the element is in the container's own cycle: there the level-1 hash of an element is shallow, a
+    /// count or a few words, and the unrolled generic loop is the faster form for such cheap hashes.
+    /// </remarks>
+    private bool StreamsSpanOf(TypeModel container, TypeModel element) =>
+        !element.IsValueType && !container.ElementIsSameScc && _model.Capabilities.StreamReferenceSpans;
 
     private void EmitSpanHashReturn(TypeModel container, TypeModel element, string span)
     {
-        if (!StreamsSpanOf(element))
+        if (!StreamsSpanOf(container, element))
         {
             _w.Return(HashSpanCall(container, element, span));
             return;
@@ -2616,7 +2621,7 @@ internal sealed class Emitter
         if (_model.Capabilities.HasImmutableArray)
         {
             var immutable = $"global::System.Collections.Immutable.ImmutableArray<{element.GlobalName}>";
-            if (ImmutableSpans && !StreamsSpanOf(element))
+            if (ImmutableSpans && !StreamsSpanOf(container, element))
                 _w.If($"{o} is {immutable} io", $"return io.IsDefault ? 0 : {HashSpanCall(container, element, "io.AsSpan()")};");
             else if (ImmutableSpans)
             {
@@ -2630,7 +2635,7 @@ internal sealed class Emitter
                 _w.If($"{o} is {immutable} io && io.IsDefault", "return 0;");
         }
 
-        if (_model.Capabilities.HasReadOnlySpan && !StreamsSpanOf(element))
+        if (_model.Capabilities.HasReadOnlySpan && !StreamsSpanOf(container, element))
             _w.If($"{KnownTypes.DeqCollections}.TryGetSpan({o}, out global::System.ReadOnlySpan<{element.GlobalName}> s)", $"return {HashSpanCall(container, element, "s")};");
         else if (_model.Capabilities.HasReadOnlySpan)
         {

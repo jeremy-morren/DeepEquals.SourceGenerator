@@ -138,7 +138,7 @@ public sealed class BytePrecheckTests
     }
 
     [Fact]
-    public void A_span_of_references_is_streamed_in_generated_code_on_dotnet_10_only_and_hashes_the_same_either_way()
+    public void A_span_of_references_is_streamed_in_generated_code_from_dotnet_10_and_hashes_the_same_either_way()
     {
         var run = Clean("""
                         public sealed class Holder { public string[]? Names; public IReadOnlyList<string>? List; public int?[]? Maybe; }
@@ -147,9 +147,9 @@ public sealed class BytePrecheckTests
                         """);
 
         // The reference assemblies are the running framework's, so each test leg sees its own core library version.
-        if (Environment.Version.Major == 10)
+        if (Environment.Version.Major >= 10)
         {
-            run.GeneratedSource.Should().Contain("stream.Add(_DeqHashCode.Hash(items[i]));", "on .NET 10 the generic stream calls a reference type's hash indirectly");
+            run.GeneratedSource.Should().Contain("stream.Add(_DeqHashCode.Hash(items[i]));", "the generic stream calls a reference type's hash indirectly");
             run.GeneratedSource.Should().NotContain("HashSpan<string,");
         }
         else
@@ -169,6 +169,23 @@ public sealed class BytePrecheckTests
         run.Hash(lists, new IndexOnly<string>(names)).Should().Be(expected, "the indexer walk is the same stream");
         run.Hash(arrays, Array.Empty<string>()).Should().NotBe(0);
         run.Hash(arrays, names.Reverse().ToArray()).Should().NotBe(expected, "order takes part");
+    }
+
+    [Fact]
+    public void A_list_in_its_own_cycle_keeps_the_generic_stream_for_its_shallow_element_hashes()
+    {
+        var run = Clean("""
+                        public sealed class Node { public int Value; public List<Node>? Children; }
+                        [GenerateDeepEquals(typeof(Node))]
+                        public partial class Ctx : DeepEqualsContextBase { }
+                        """);
+
+        var source = run.GeneratedSource;
+        var start = source.IndexOf("private static int GetHashCode_ListOfNode(", StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0);
+        var core = source.Substring(start, source.IndexOf("\n    }", start, StringComparison.Ordinal) - start);
+        core.Should().Contain("HashSpan<global::Tests.Node,", "the element's level-1 hash is shallow, and the unrolled generic loop is the faster form for it");
+        core.Should().NotContain("stream.Add(");
     }
 
     /// <summary>A read-only list that is not a collection: the indexer is the only way in.</summary>
