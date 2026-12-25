@@ -62,7 +62,7 @@ jobs:
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       # Get a short-lived NuGet API key
       - name: NuGet login (Trusted Publishing)

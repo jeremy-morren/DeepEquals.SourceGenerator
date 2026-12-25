@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <!-- Target everything from .NET Framework 4.7.2 to .NET 10.0 -->
-        <TargetFrameworks>net472;netcoreapp2.2;netcoreapp3.1;net5.0;net6.0;net8.0;net10.0</TargetFrameworks>
+        <!-- Target everything from .NET Framework 4.7.2 to .NET 11.0 -->
+        <TargetFrameworks>net472;netcoreapp2.2;netcoreapp3.1;net5.0;net6.0;net8.0;net10.0;net11.0</TargetFrameworks>
         
         <ImplicitUsings>disable</ImplicitUsings>
         <IsPackable>false</IsPackable>
@@ -17,6 +17,7 @@
         <LangVersion Condition="'$(TargetFramework)' == 'net6.0'">10</LangVersion>
         <LangVersion Condition="'$(TargetFramework)' == 'net8.0'">12</LangVersion>
         <LangVersion Condition="'$(TargetFramework)' == 'net10.0'">14</LangVersion>
+        <LangVersion Condition="'$(TargetFramework)' == 'net11.0'">15</LangVersion>
         
         <!-- Models are written once in C# 7.3 style; the generated files carry their own nullable directive. -->
         <Nullable>disable</Nullable>

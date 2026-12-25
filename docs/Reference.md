@@ -12,7 +12,7 @@
 ## Packages and targets
 
 Two packages, in every project that declares a context. `DeepEquals.SourceGenerator` is the generator, an analyzer with no runtime surface of its own.
-`DeepEquals.SourceGeneration.Framework` is the library the generated code compiles and runs against, for `netstandard2.0`, `netstandard2.1`, `net5.0`, `net6.0`, `net8.0` and `net10.0`.
+`DeepEquals.SourceGeneration.Framework` is the library the generated code compiles and runs against, for `netstandard2.0`, `netstandard2.1`, `net5.0`, `net6.0`, `net8.0`, `net10.0` and `net11.0`.
 The consuming project must be C# and compile with Roslyn 4.3.1 or later (.NET SDK 6.0.400, Visual Studio 17.3). Generated source is C# 7.3-compatible; nullable annotations appear from C# 8.
 
 **`PrivateAssets="all"` on the generator keeps it to the project that declares it.** Leaving the flag off is not an error;
@@ -20,12 +20,13 @@ it means every project downstream of yours also loads the generator. It emits no
 
 | Consumer target                    | Runtime asset  | Notes                                                                                                                                                                                                   |
 |------------------------------------|----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `netstandard2.0`, `net472`         | netstandard2.0 | `System.Buffers`, `System.Memory`, `System.Runtime.CompilerServices.Unsafe` and `System.IO.Hashing` 10.0.12 flow transitively, so spans are available. Field access below net8.0 uses cached delegates. |
+| `netstandard2.0`, `net472`         | netstandard2.0 | `System.Buffers`, `System.Memory`, `System.Runtime.CompilerServices.Unsafe` and `System.IO.Hashing` 11.0.1 flow transitively, so spans are available. Field access below net8.0 uses cached delegates.  |
 | `netstandard2.1`, `netcoreapp3.x`  | netstandard2.1 | `System.Runtime.CompilerServices.Unsafe` flows transitively. No `System.IO.Hashing`, which warns on these runtimes, so sequences of bit-block values keep the per-element path.                         |
 | `net5.0`                           | net5.0         | No package dependencies. No `System.IO.Hashing`, which warns on this runtime, so sequences of bit-block values keep the per-element path.                                                               |
 | `net6.0`, `net7.0`                 | net6.0         | `System.IO.Hashing` 8.0.0, the last release that supports these runtimes. Compiles and runs; not a run-time test tier.                                                                                  |
 | `net8.0`, `net9.0`                 | net8.0         | `System.IO.Hashing` 10.0.12. `[UnsafeAccessor]` field access; on net8.0 generic declaring types still use delegates.                                                                                   |
-| `net10.0`                          | net10.0        | `System.IO.Hashing` 10.0.12. `[UnsafeAccessor]` for every field, including generic declaring types.                                                                                                     |
+| `net10.0`                          | net10.0        | `System.IO.Hashing` 11.0.1. `[UnsafeAccessor]` for every field, including generic declaring types.                                                                                                      |
+| `net11.0`                          | net11.0        | As net10.0.                                                                                                                                                                                              |
 
 **Use both packages at the same version.** The generated code binds the framework surface of its own version, so the generator checks the referenced framework assembly and reports [`DEQ036`](https://github.com/jeremy-morren/DeepEquals.SourceGenerator/blob/main/docs/Diagnostics.md#package-versions), an error, when the versions differ. Nothing else in the generator adapts to an older or newer framework package.
 

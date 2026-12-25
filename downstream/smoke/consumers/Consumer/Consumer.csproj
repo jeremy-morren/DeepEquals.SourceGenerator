@@ -6,7 +6,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFrameworks>netstandard2.0;netstandard2.1;net472;net6.0;net7.0;net8.0;net10.0</TargetFrameworks>
+        <TargetFrameworks>netstandard2.0;netstandard2.1;net472;net6.0;net7.0;net8.0;net10.0;net11.0</TargetFrameworks>
         <OutputType Condition="!$(TargetFramework.StartsWith('netstandard'))">Exe</OutputType>
         <RootNamespace>DeepEquals.Smoke</RootNamespace>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
