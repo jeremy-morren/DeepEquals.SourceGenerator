@@ -8,15 +8,20 @@ using System.Security.Cryptography;
 #if NETCOREAPP3_0_OR_GREATER
 using System.Numerics;
 #endif
+#if NET5_0_OR_GREATER
+using System.Runtime.Intrinsics.X86;
+#endif
 
 // ReSharper disable InconsistentNaming
 
 namespace DeepEquals.SourceGeneration.Framework;
 
 /// <summary>
-/// Stateless value hashing for generated comparers: the xxHash32 stream that <c>System.HashCode</c> uses,
-/// with a random per-process seed, fixed-arity <c>Combine</c> overloads over already computed hashes,
-/// seeded leaf hashes for values wider than 32 bits, and two streaming forms for collections.
+/// Stateless value hashing for generated comparers. Two seeded streams: the xxHash32 stream that
+/// <c>System.HashCode</c> uses, over 32-bit element hashes, for ordered collections (<c>Combine</c>, <c>HashSpan</c>,
+/// <c>Streaming</c>, which agree with each other); and <c>Combine64</c> over 64-bit words, for the members of a value,
+/// the parts of an entry and the leaves wider than 32 bits, which is a multiply-fold in the assets for .NET 5 and
+/// later and the xxHash32 stream over the halves of each word in the netstandard assets.
 /// </summary>
 public static partial class DeepEqualsHashCode
 {
@@ -84,34 +89,115 @@ public static partial class DeepEqualsHashCode
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int FinalizeEmptyZero(uint hash, int count) => count == 0 && hash == 0 ? 1 : unchecked((int)hash);
 
+    // ----- The fold stream over 64-bit words ----------------------------------------------------------------------------
+    //
+    // Combine64 (generated, DeepEqualsHashCode.Combine64.g.cs) in the assets for .NET 5 and later. Each pair of words is
+    // xored with two secrets and multiplied to 128 bits; the halves of the product are xored together; the folds are
+    // summed with a start secret and the word count; XXH3's avalanche closes the hash and its low 32 bits are the result.
+    // Every word meets its own secret before any multiply, so no input cancels another without knowing the secrets, and
+    // the avalanche is what makes the sum non-linear in its terms. The known weak point of a multiply-fold: a word equal
+    // to its secret makes that multiplicand zero and its partner drops out of the product, a one in 2^64 event per pair
+    // for inputs chosen without the secrets.
+
+#if NET5_0_OR_GREATER
+    /// <summary>
+    /// Whether <c>Math.BigMul</c> compiles to one multiply with both halves in registers. Before .NET 11 the x64 JIT
+    /// writes the low half through a stack slot and reloads it, and <c>mulx</c> for the high half beside a plain multiply
+    /// for the low one is faster.
+    /// </summary>
+    private static readonly bool s_directBigMul = Environment.Version.Major >= 11;
+
+    /// <summary>The 128-bit product of two words, high half xor low half.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Fold(ulong a, ulong b)
+    {
+        unchecked
+        {
+            if (!s_directBigMul && Bmi2.X64.IsSupported)
+                return Bmi2.X64.MultiplyNoFlags(a, b) ^ (a * b);
+
+            var high = Math.BigMul(a, b, out var low);
+            return high ^ low;
+        }
+    }
+
+    /// <summary>XXH3's avalanche: every input bit reaches every output bit.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Avalanche(ulong hash)
+    {
+        unchecked
+        {
+            hash ^= hash >> 37;
+            hash *= 0x165667919E3779F9UL;
+            hash ^= hash >> 32;
+            return hash;
+        }
+    }
+
+    /// <summary>Random secrets from the operating system's generator; odd, so one that multiplies an odd last word is never zero.</summary>
+    private static void FillFoldSecrets(Span<ulong> secrets)
+    {
+        RandomNumberGenerator.Fill(System.Runtime.InteropServices.MemoryMarshal.AsBytes(secrets));
+        for (var i = 0; i < secrets.Length; i++)
+            secrets[i] |= 1;
+    }
+
+    /// <summary>The per-process secrets of the fold stream. Settable from the test assembly only, so hash tests are deterministic.</summary>
+    internal static ulong[] FoldSecrets
+    {
+        get
+        {
+            var secrets = new ulong[FoldSecretCount];
+            LoadFoldSecrets(secrets);
+            return secrets;
+        }
+        set
+        {
+            if (value.Length != FoldSecretCount)
+                throw new ArgumentException("The fold stream takes exactly " + FoldSecretCount + " secrets.", nameof(value));
+
+            s_f0 = value[0];
+            StoreFoldSecrets(value);
+        }
+    }
+#endif
+
+    /// <summary>Two 32-bit words of a stream as one 64-bit word, the first in the low half.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong Pack(int low, int high) => unchecked((uint)low | ((ulong)(uint)high << 32));
+
+    /// <summary>A 32-bit word of a stream with no partner, as a 64-bit word.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong Pack(int low) => unchecked((uint)low);
+
     // ----- Leaf hashes wider than 32 bits -----------------------------------------------------------------------------
 
-    /// <summary>Seeded hash over both 32-bit halves. Never folds with xor, so collisions cannot be crafted from outside the process.</summary>
+    /// <summary>Seeded hash over all 64 bits. Never folds with xor, so collisions cannot be crafted from outside the process.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Hash(long value) => Combine(unchecked((int)value), unchecked((int)(value >> 32)));
+    public static int Hash(long value) => Combine64(unchecked((ulong)value));
 
-    /// <summary>Seeded hash over both 32-bit halves.</summary>
+    /// <summary>Seeded hash over all 64 bits.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Hash(ulong value) => Hash(unchecked((long)value));
+    public static int Hash(ulong value) => Combine64(value);
 
     /// <summary>Seeded hash over all sixteen bytes; <see cref="Guid.GetHashCode"/> ignores six of them.</summary>
     public static int Hash(Guid value) => Hash128(ref value);
 
     /// <summary>Seeded hash over all four words of a decimal's storage, matching <see cref="DeepEqualsHelpers.DecimalEquals"/>.</summary>
-    public static int Hash(in decimal value) => Hash128(ref Unsafe.AsRef(in value));
+    public static int Hash(in decimal value) => Combine64(DeepEqualsHelpers.DecimalBits(in value, 0), DeepEqualsHelpers.DecimalBits(in value, 1));
 
 #if NET7_0_OR_GREATER
-    /// <summary>Seeded hash over all four 32-bit words.</summary>
+    /// <summary>Seeded hash over both 64-bit words.</summary>
     public static int Hash(Int128 value) => Hash128(ref value);
 
-    /// <summary>Seeded hash over all four 32-bit words.</summary>
+    /// <summary>Seeded hash over both 64-bit words.</summary>
     public static int Hash(UInt128 value) => Hash128(ref value);
 #endif
 
-    /// <summary>The seeded hash of the four 32-bit storage words of a 16-byte value.</summary>
+    /// <summary>The seeded hash of the two 64-bit storage words of a 16-byte value.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Hash128<T>(ref T value) where T : unmanaged =>
-        Combine(DeepEqualsHelpers.Word(ref value, 0), DeepEqualsHelpers.Word(ref value, 1), DeepEqualsHelpers.Word(ref value, 2), DeepEqualsHelpers.Word(ref value, 3));
+        Combine64(DeepEqualsHelpers.Bits(ref value, 0), DeepEqualsHelpers.Bits(ref value, 1));
 
     /// <summary>
     /// Ordinal string hash: 0 for null, <see cref="string.GetHashCode()"/> where the runtime randomizes it, and a seeded

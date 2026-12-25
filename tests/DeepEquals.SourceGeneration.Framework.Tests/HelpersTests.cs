@@ -56,7 +56,13 @@ public sealed class HelpersTests
 
             // The runtime lays the words out in its own order; the set of words is what GetBits returns.
             words.Should().BeEquivalentTo(decimal.GetBits(value), $"the storage of {value} is its four GetBits words");
-            DeepEqualsHashCode.Hash(value).Should().Be(DeepEqualsHashCode.Combine(words[0], words[1], words[2], words[3]));
+
+            // The 64-bit stream reads the same sixteen bytes as two words, the first from two 32-bit reads.
+            var low = DeepEqualsHelpers.DecimalBits(value, 0);
+            var high = DeepEqualsHelpers.DecimalBits(value, 1);
+            low.Should().Be(DeepEqualsHashCode.Pack(words[0], words[1]));
+            high.Should().Be(DeepEqualsHashCode.Pack(words[2], words[3]));
+            DeepEqualsHashCode.Hash(value).Should().Be(DeepEqualsHashCode.Combine64(low, high));
         }
 
         DeepEqualsHashCode.Hash(1.5m).Should().NotBe(DeepEqualsHashCode.Hash(1.50m), "the scale is part of the value");
@@ -117,7 +123,11 @@ public sealed class HelpersTests
         var bytes = new byte[16];
         Buffer.BlockCopy(words, 0, bytes, 0, 16);
         bytes.Should().Equal(guid.ToByteArray());
-        DeepEqualsHashCode.Hash(guid).Should().Be(DeepEqualsHashCode.Combine(words[0], words[1], words[2], words[3]));
+        var low = DeepEqualsHelpers.GuidBits(guid, 0);
+        var high = DeepEqualsHelpers.GuidBits(guid, 1);
+        low.Should().Be(DeepEqualsHashCode.Pack(words[0], words[1]));
+        high.Should().Be(DeepEqualsHashCode.Pack(words[2], words[3]));
+        DeepEqualsHashCode.Hash(guid).Should().Be(DeepEqualsHashCode.Combine64(low, high));
 
         var last = new Guid("00112233-4455-6677-8899-aabbccddee00");
         DeepEqualsHelpers.GuidWord(last, 3).Should().NotBe(words[3], "the last byte lives in the last word");

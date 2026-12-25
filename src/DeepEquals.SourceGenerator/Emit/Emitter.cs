@@ -706,30 +706,73 @@ internal sealed class Emitter
     /// <summary>A count as a hash: the shallow hash of a collection is its count, 1 when empty.</summary>
     private static string CountHash(string count) => $"({count} == 0 ? 1 : {count})";
 
-    private string Combine<T>(IEnumerable<T> inputs, Func<T, string> selector) =>
-        Combine(inputs.Select(selector).ToList());
+    /// <summary>
+    /// One word of a member, product or entry hash stream: an <c>int</c> expression, or a <c>ulong</c> expression when
+    /// <paramref name="Wide"/>. A leaf of 64 bits is one wide word and a 16-byte leaf two, read at their own width.
+    /// </summary>
+    private readonly record struct HashWord(string Expression, bool Wide)
+    {
+        public static HashWord Narrow(string expression) => new(expression, false);
 
-    /// <summary>One <c>Combine</c> stream over the words, nested above the arity cap.</summary>
-    private static string Combine(List<string> words)
+        public static HashWord Of64(string expression) => new(expression, true);
+    }
+
+    /// <summary>
+    /// One <c>Combine64</c> stream over the words, nested above the arity cap. The stream takes 64-bit words, so two
+    /// 32-bit words travel as one: each is paired with the next 32-bit word of the stream, and an odd one out is widened.
+    /// </summary>
+    private static string Combine(List<HashWord> words)
     {
         if (words.Count == 0)
             return "1";
 
-        var inputs = words;
+        var inputs = Pack(words);
         while (inputs.Count > MaxCombineArity)
         {
-            // One round of grouping: each group of at most MaxCombineArity inputs becomes a nested call.
-            var nested = new List<string>(capacity: inputs.Count / MaxCombineArity + 1);
+            // One round of grouping: each group of at most MaxCombineArity inputs becomes a nested call, whose 32-bit
+            // results pair up in turn.
+            var nested = new List<HashWord>(capacity: inputs.Count / MaxCombineArity + 1);
             for (var i = 0; i < inputs.Count; i += MaxCombineArity)
             {
                 var group = inputs.GetRange(i, Math.Min(MaxCombineArity, inputs.Count - i));
-                nested.Add(ItemList($"{KnownTypes.DeqHashCode}.Combine(", group, ",", ")"));
+                nested.Add(HashWord.Narrow(ItemList($"{KnownTypes.DeqHashCode}.Combine64(", group, ",", ")")));
             }
 
-            inputs = nested;
+            inputs = Pack(nested);
         }
 
-        return ItemList($"{KnownTypes.DeqHashCode}.Combine(", inputs, ",", ")");
+        return ItemList($"{KnownTypes.DeqHashCode}.Combine64(", inputs, ",", ")");
+    }
+
+    /// <summary>The 64-bit words of a stream, as expressions: wide words as they are, 32-bit words two to a word.</summary>
+    private static List<string> Pack(List<HashWord> words)
+    {
+        var packed = new List<string>(words.Count);
+        var pending = -1;   // the index in `packed` of a 32-bit word still waiting for its partner
+        string? first = null;
+        foreach (var word in words)
+        {
+            if (word.Wide)
+            {
+                packed.Add(word.Expression);
+            }
+            else if (first is null)
+            {
+                first = word.Expression;
+                pending = packed.Count;
+                packed.Add(string.Empty);
+            }
+            else
+            {
+                packed[pending] = $"{KnownTypes.DeqHashCode}.Pack({first}, {word.Expression})";
+                first = null;
+            }
+        }
+
+        if (first is not null)
+            packed[pending] = $"{KnownTypes.DeqHashCode}.Pack({first})";
+
+        return packed;
     }
 
     private void EmitPredicates<T>(IEnumerable<T> items, Func<T, string> selector, bool terminalReturnTrue) => 
@@ -1092,8 +1135,19 @@ internal sealed class Emitter
 
             case TypeKind.Struct:
                 if (type.InlineAsSmallStruct)
-                    return Combine(type.Members,
-                        m => LeafHash(Type(m.TypeId), Read(m, value, false)));
+                {
+                    // In expression context: a 64-bit leaf is still one word of the struct's stream; a 16-byte leaf,
+                    // which would need a local to be read once, contributes its own seeded hash.
+                    var words = new List<HashWord>(type.Members.Count);
+                    foreach (var m in type.Members)
+                    {
+                        var leaf = Type(m.TypeId);
+                        var read = Read(m, value, false);
+                        words.Add(Bits64Of(leaf, read) is { } bits ? HashWord.Of64(bits) : HashWord.Narrow(LeafHash(leaf, read)));
+                    }
+
+                    return Combine(words);
+                }
 
                 break;
         }
@@ -1159,16 +1213,17 @@ internal sealed class Emitter
         HashOrOmit(type, value, level, sameScc) ?? "0";
 
     /// <summary>
-    /// The words a member contributes to its owner's hash stream, in statement context. A leaf wider than a word is
-    /// read once into a local named <paramref name="local"/> and split into its words, so the owner mixes them into one
-    /// seeded stream instead of finishing a nested hash per member; an inlined struct contributes its members' words.
-    /// Everything else contributes the single word of its own hash, or nothing when the level omits it.
+    /// The words a member contributes to its owner's hash stream, in statement context. A leaf of 64 bits is one wide
+    /// word; a 16-byte leaf is read once into a local named <paramref name="local"/>, or in place when it is reached by
+    /// reference, and contributes two, so the owner mixes them into one seeded stream instead of finishing a nested hash
+    /// per member; an inlined struct contributes its members' words. Everything else contributes the single 32-bit word
+    /// of its own hash, or nothing when the level omits it.
     /// </summary>
-    private void HashWords(TypeModel type, string value, int level, bool sameScc, string local, List<string> words, bool reference = false)
+    private void HashWords(TypeModel type, string value, int level, bool sameScc, string local, List<HashWord> words, bool reference = false)
     {
         switch (type.Kind)
         {
-            case TypeKind.Leaf when WideLeafWords(type, value, local, words, reference && WordsInPlace):
+            case TypeKind.Leaf when WideLeafWords(type, value, local, words, reference):
                 return;
 
             case TypeKind.Struct when type.InlineAsSmallStruct:
@@ -1181,56 +1236,58 @@ internal sealed class Emitter
 
         var single = HashOrOmit(type, value, level, sameScc, reference);
         if (single != null)
-            words.Add(single);
+            words.Add(HashWord.Narrow(single));
     }
 
     /// <summary>
-    /// Whether a wide leaf reached by reference contributes its words in place.
-    /// Only on the .NET 8 asset, the one with <c>[UnsafeAccessor]</c> but not its generic form:
-    /// its JIT copies a record struct's decimal with one vector store from which the four-byte word reads do not forward,
-    /// and reading in place halves the struct's hash (FutureNotes 2.7);
-    /// on .NET 10 the copy is register-promoted and reading in place costs about a nanosecond instead.
+    /// The 64 storage bits of a leaf that is exactly one wide word, as a <c>ulong</c> expression that reads
+    /// <paramref name="value"/> once: always the storage bits and never a numeric conversion. Null for any other leaf.
     /// </summary>
-    private bool WordsInPlace => _model.Capabilities is { HasUnsafeAccessor: true, HasGenericUnsafeAccessor: false };
-
-    /// <summary>
-    /// Reads a wide leaf into <paramref name="local"/> and appends its 32-bit words: always the storage bits and never a numeric conversion.
-    /// A 16-byte leaf or a <c>DateTimeOffset</c> reached by <paramref name="reference"/> (a field, or an accessor's <c>ref</c>)
-    /// is read word by word in place instead, so no copy stands between the storage and the stream. False when the leaf is not wide.
-    /// </summary>
-    private bool WideLeafWords(TypeModel type, string value, string local, List<string> words, bool reference = false)
+    private static string? Bits64Of(TypeModel type, string value)
     {
         // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
         switch (type.LeafRule)
         {
-            case LeafRule.WideInteger:
-                if (type.IntegerWidth == 16)
-                    return false;   // keeps its own seeded hash
-
-                Bits64(local, type.IntegerUnsigned ? $"(ulong){value}" : $"unchecked((ulong)(long){value})", words);
-                return true;
-
-            case LeafRule.Enum:
-                if (type.IntegerWidth != 8)
-                    return false;
-
-                Bits64(local, type.IntegerUnsigned ? $"(ulong){value}" : $"unchecked((ulong)(long){value})", words);
-                return true;
+            case LeafRule.WideInteger when type.IntegerWidth != 16:
+            case LeafRule.Enum when type.IntegerWidth == 8:
+                // nint and nuint widen to 64 bits, which keeps every bit of the native word.
+                return type.IntegerUnsigned ? $"(ulong){value}" : $"unchecked((ulong)(long){value})";
 
             case LeafRule.Double:
-                Bits64(local, DoubleBits(value), words);
-                return true;
+                return DoubleBits(value);
 
             case LeafRule.DateTime:
-                Bits64(local, $"{KnownTypes.DeqHelpers}.DateTimeBits({value})", words);
-                return true;
+                return $"{KnownTypes.DeqHelpers}.DateTimeBits({value})";
 
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Appends the 64-bit words of a wide leaf: always the storage bits and never a numeric conversion. A leaf of one
+    /// word is read where it stands. A 16-byte leaf or a <c>DateTimeOffset</c> is read into <paramref name="local"/> first,
+    /// so its two words come from one read, unless it is reached by <paramref name="reference"/> (a field, or an
+    /// accessor's <c>ref</c>): then both words are read in place and no copy stands between the storage and the stream.
+    /// False when the leaf is not wide.
+    /// </summary>
+    private bool WideLeafWords(TypeModel type, string value, string local, List<HashWord> words, bool reference = false)
+    {
+        if (Bits64Of(type, value) is { } bits)
+        {
+            words.Add(HashWord.Of64(bits));
+            return true;
+        }
+
+        // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
+        switch (type.LeafRule)
+        {
             case LeafRule.DateTimeOffset:
                 if (!reference)
                     _w.Local($"global::System.DateTimeOffset {local} = {value};");
                 var dto = reference ? value : local;
-                Bits64($"{local}t", $"unchecked((ulong){dto}.Ticks)", words);
-                Bits64($"{local}o", $"unchecked((ulong){dto}.Offset.Ticks)", words);
+                words.Add(HashWord.Of64($"unchecked((ulong){dto}.Ticks)"));
+                words.Add(HashWord.Of64($"unchecked((ulong){dto}.Offset.Ticks)"));
                 return true;
 
             case LeafRule.Guid:
@@ -1260,10 +1317,9 @@ internal sealed class Emitter
                 var k = 0;
                 foreach (var component in type.AggregateComponents)
                 {
-                    if (component.IsDouble)
-                        Bits64($"{local}_{k}", DoubleBits($"{local}.{component.Expression}"), words);
-                    else
-                        words.Add(FloatWord($"{local}.{component.Expression}"));
+                    words.Add(component.IsDouble
+                        ? HashWord.Of64(DoubleBits($"{local}.{component.Expression}"))
+                        : HashWord.Narrow(FloatWord($"{local}.{component.Expression}")));
 
                     k++;
                 }
@@ -1275,19 +1331,11 @@ internal sealed class Emitter
         }
     }
 
-    /// <summary>Sixty-four bits of storage, given as a <c>ulong</c> expression: its two 32-bit halves, read from a local.</summary>
-    private void Bits64(string local, string bits, List<string> words)
+    /// <summary>A 16-byte leaf in a variable: its two 64-bit words, through the helper reader named <paramref name="prefix"/>.</summary>
+    private static void Bits128(string variable, string prefix, List<HashWord> words)
     {
-        _w.Local($"ulong {local} = {bits};");
-        words.Add($"unchecked((int){local})");
-        words.Add($"unchecked((int)({local} >> 32))");
-    }
-
-    /// <summary>A 16-byte leaf already read into <paramref name="local"/>: its four 32-bit words, through the helper reader named <paramref name="prefix"/>.</summary>
-    private static void Bits128(string local, string prefix, List<string> words)
-    {
-        for (var i = 0; i < 4; i++)
-            words.Add($"{KnownTypes.DeqHelpers}.{prefix}Word({local}, {i})");
+        for (var i = 0; i < 2; i++)
+            words.Add(HashWord.Of64($"{KnownTypes.DeqHelpers}.{prefix}Bits({variable}, {i})"));
     }
 
     /// <summary>The ops struct a container's span hash goes through: a shallow one when its element is in its own cycle.</summary>
@@ -1295,9 +1343,9 @@ internal sealed class Emitter
         container.ElementIsSameScc ? $"{GeneratedNames.ShallowOps(container.ShortName)}" : $"{GeneratedNames.Ops(container.ShortName)}";
 
     /// <summary>The hash words of <paramref name="members"/> read from <c>o</c>, a delegate read of a value hoisted into a local first.</summary>
-    private List<string> MemberHashWords(IEnumerable<MemberModel> members, int level, bool inReceiver)
+    private List<HashWord> MemberHashWords(IEnumerable<MemberModel> members, int level, bool inReceiver)
     {
-        var words = new List<string>();
+        var words = new List<HashWord>();
         foreach (var member in members)
             HashWords(Type(member.TypeId), HoistedRead(member, "o", inReceiver, "O"), level, member.IsSameScc, $"w{member.DeclarationOrder}", words, IsReference(member));
 
@@ -1325,8 +1373,8 @@ internal sealed class Emitter
                         : $"{KnownTypes.DeqHashCode}.Hash((long){value})";
 
                 if (type.IntegerWidth == 16 && !_model.Capabilities.HasFrameworkHash128)
-                    // The resolved framework asset predates Int128: seed both 64-bit halves through the long overload.
-                    return $"{KnownTypes.DeqHashCode}.Combine({KnownTypes.DeqHashCode}.Hash(unchecked((long){value})), {KnownTypes.DeqHashCode}.Hash(unchecked((long)({value} >> 64))))";
+                    // The resolved framework asset predates Int128: both 64-bit halves as the two words of one stream.
+                    return $"{KnownTypes.DeqHashCode}.Combine64(unchecked((ulong){value}), unchecked((ulong)({value} >> 64)))";
 
                 return $"{KnownTypes.DeqHashCode}.Hash({value})";
 
@@ -1360,15 +1408,15 @@ internal sealed class Emitter
                 return $"{KnownTypes.DeqHashCode}.Hash({KnownTypes.DeqHelpers}.DateTimeBits({value}))";
 
             case LeafRule.DateTimeOffset:
-                return $"{KnownTypes.DeqHashCode}.Combine({KnownTypes.DeqHashCode}.Hash({value}.Ticks), {KnownTypes.DeqHashCode}.Hash({value}.Offset.Ticks))";
+                return $"{KnownTypes.DeqHashCode}.Combine64(unchecked((ulong){value}.Ticks), unchecked((ulong){value}.Offset.Ticks))";
 
             case LeafRule.FloatAggregate:
-                return ItemList($"{KnownTypes.DeqHashCode}.Combine(", type.AggregateComponents.Select(c => c.IsDouble
-                        ? $"{KnownTypes.DeqHashCode}.Hash({DoubleBits($"{value}.{c.Expression}")})"
-                        : FloatWord($"{value}.{c.Expression}")).ToList(), ",", ")");
+                return Combine(type.AggregateComponents.Select(c => c.IsDouble
+                        ? HashWord.Of64(DoubleBits($"{value}.{c.Expression}"))
+                        : HashWord.Narrow(FloatWord($"{value}.{c.Expression}"))).ToList());
 
             case LeafRule.Uri:
-                return $"({value} is null ? 0 : {KnownTypes.DeqHashCode}.Combine({KnownTypes.DeqHashCode}.Hash({value}.OriginalString), {value}.IsAbsoluteUri ? 1 : 0))";
+                return $"({value} is null ? 0 : {KnownTypes.DeqHashCode}.Combine64({KnownTypes.DeqHashCode}.Pack({KnownTypes.DeqHashCode}.Hash({value}.OriginalString), {value}.IsAbsoluteUri ? 1 : 0)))";
 
             case LeafRule.Regex:
                 return $"{KnownTypes.GlobalRuntimeHelpers}.GetHashCode({value})";
@@ -2753,7 +2801,7 @@ internal sealed class Emitter
                 _w.Return(EntryHash(type, key, value, "a", forMatching: true));
         }
 
-        // Level 1 hash, and the deeper levels a fingerprint reaches: Combine(Count, sum of entry hashes) with empty-zero finalization.
+        // Level 1 hash, and the deeper levels a fingerprint reaches: the count and the sum of entry hashes as one word, with empty-zero finalization.
         foreach (var level in HashLevels(type).Where(l => l != 0))
         {
             using (_w.Member($"private static int {HashName(type, level)}({p} o{HashDepthParam(type)})"))
@@ -2783,7 +2831,7 @@ internal sealed class Emitter
                         SumLoop($"(global::System.Collections.Generic.IEnumerable<{elementName}>)o");
                 }
 
-                _w.Local($"int h = {KnownTypes.DeqHashCode}.Combine(count, sum);");
+                _w.Local($"int h = {KnownTypes.DeqHashCode}.Combine64({KnownTypes.DeqHashCode}.Pack(count, sum));");
                 _w.Return("count == 0 && h == 0 ? 1 : h");
             }
         }
@@ -2816,11 +2864,11 @@ internal sealed class Emitter
     /// </summary>
     private string EntryHash(TypeModel container, TypeModel key, TypeModel? value, string entry, bool forMatching, int level = 1)
     {
-        var words = new List<string>();
+        var words = new List<HashWord>();
         if (value is null)
         {
             EntryWords(key, entry, forMatching, level, container.ElementIsSameScc, $"{entry}w", words);
-            return words.Count == 1 ? words[0] : Combine(words);
+            return words is [{ Wide: false } only] ? only.Expression : Combine(words);
         }
 
         EntryWords(key, $"{entry}.Key", forMatching, level, container.KeyIsSameScc, $"{entry}k", words);
@@ -2833,14 +2881,14 @@ internal sealed class Emitter
     /// into <paramref name="local"/> and split into its words, so the entry mixes them into one stream instead of
     /// finishing a nested hash first; anything else contributes its single fingerprint or hash word, <c>0</c> when omitted.
     /// </summary>
-    private void EntryWords(TypeModel part, string value, bool forMatching, int level, bool sameScc, string local, List<string> words)
+    private void EntryWords(TypeModel part, string value, bool forMatching, int level, bool sameScc, string local, List<HashWord> words)
     {
         if (part.Kind == TypeKind.Leaf && WideLeafWords(part, value, local, words))
             return;
 
-        words.Add(forMatching 
+        words.Add(HashWord.Narrow(forMatching 
             ? FingerprintWord(part, value) 
-            : HashOrOmit(part, value, level, sameScc) ?? "0");
+            : HashOrOmit(part, value, level, sameScc) ?? "0"));
     }
 
     // ----- products -------------------------------------------------------------------------------------------------------------
@@ -2889,7 +2937,7 @@ internal sealed class Emitter
                     EmitHashGuard(type);
                 }
 
-                var inputs = new List<string>(items.Count);
+                var inputs = new List<HashWord>(items.Count);
                 var k = 0;
                 foreach (var (itemType, path, sameScc) in items)
                     HashWords(itemType, $"o.{path}", level, sameScc, $"w{k++}", inputs);

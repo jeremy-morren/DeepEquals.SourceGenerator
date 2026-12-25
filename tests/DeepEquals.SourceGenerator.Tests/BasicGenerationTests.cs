@@ -184,7 +184,7 @@ public sealed class BasicGenerationTests
         else
             person.Should().Contain("\nnamespace Tests\n{\n    " + aliases.Replace("\nusing", "\n    using") + "\n    public partial class Ctx\n    {\n");
 
-        person.Should().Contain("_DeqHelpers.DoubleBits(x.Score)").And.Contain("_DeqHashCode.Combine(");
+        person.Should().Contain("_DeqHelpers.DoubleBits(x.Score)").And.Contain("_DeqHashCode.Combine64(");
         files.Values.Should().OnlyContain(f => !f.Contains("global::DeepEquals.SourceGeneration.Framework.DeepEqualsHelpers.") &&
                                                !f.Contains("global::DeepEquals.SourceGeneration.Framework.DeepEqualsHashCode."),
             "every use goes through the alias");
