@@ -1136,14 +1136,20 @@ internal sealed class Emitter
             case TypeKind.Struct:
                 if (type.InlineAsSmallStruct)
                 {
-                    // In expression context: a 64-bit leaf is still one word of the struct's stream; a 16-byte leaf,
-                    // which would need a local to be read once, contributes its own seeded hash.
+                    // In expression context: a 64-bit leaf is still one word of the struct's stream, and so are the two
+                    // words of a 16-byte leaf that is a field, read in place; one behind a getter, which would need a
+                    // local to be read once, contributes its own seeded hash.
                     var words = new List<HashWord>(type.Members.Count);
                     foreach (var m in type.Members)
                     {
                         var leaf = Type(m.TypeId);
                         var read = Read(m, value, false);
-                        words.Add(Bits64Of(leaf, read) is { } bits ? HashWord.Of64(bits) : HashWord.Narrow(LeafHash(leaf, read)));
+                        if (Bits64Of(leaf, read) is { } bits)
+                            words.Add(HashWord.Of64(bits));
+                        else if (m.Access == MemberAccess.Direct && leaf.LeafRule is LeafRule.Guid or LeafRule.Decimal)
+                            Bits128(read, leaf.LeafRule == LeafRule.Guid ? "Guid" : "Decimal", words);
+                        else
+                            words.Add(HashWord.Narrow(LeafHash(leaf, read)));
                     }
 
                     return Combine(words);
