@@ -117,6 +117,7 @@ internal sealed class Emitter
             ("decimal.GetBits(Span<int>)", c.HasDecimalGetBitsSpan),
             ("BitConverter.HalfToUInt16Bits", c.HasBitConverterHalfBits),
             ("framework bit blocks", c.BitBlocks),
+            ("framework byte pre-check", c.BytePrecheck),
             ("[RequiresUnreferencedCode]", c.HasRequiresUnreferencedCode),
             ("[RequiresUnreferencedCode] on classes", c.HasRequiresUnreferencedCodeOnClasses),
             ("[RequiresDynamicCode]", c.HasRequiresDynamicCode),
@@ -940,7 +941,12 @@ internal sealed class Emitter
                 return $"{KnownTypes.DeqHelpers}.DateTimeBits({x}) == {KnownTypes.DeqHelpers}.DateTimeBits({y})";
             
             case LeafRule.DateTimeOffset:
-                return $"({x}.Ticks == {y}.Ticks && {x}.Offset == {y}.Offset)";
+                // The stored instant and the offset, which identify the same value as the clock time and the offset do.
+                // Ticks is computed and validated from the instant on every read; UtcTicks is the field. The offset is
+                // whole minutes, read as such where the runtime exposes them (.NET 8) rather than built into a TimeSpan.
+                return _model.Capabilities.HasTotalOffsetMinutes
+                    ? $"({x}.UtcTicks == {y}.UtcTicks && {x}.TotalOffsetMinutes == {y}.TotalOffsetMinutes)"
+                    : $"({x}.UtcTicks == {y}.UtcTicks && {x}.Offset == {y}.Offset)";
             
             case LeafRule.FloatAggregate:
                 // Matrix4x4 is sixteen of these; a component is as much a member as a property is.
@@ -1296,7 +1302,7 @@ internal sealed class Emitter
                 if (!reference)
                     _w.Local($"global::System.DateTimeOffset {local} = {value};");
                 var dto = reference ? value : local;
-                words.Add(HashWord.Of64($"unchecked((ulong){dto}.Ticks)"));
+                words.Add(HashWord.Of64($"unchecked((ulong){dto}.UtcTicks)"));
                 words.Add(HashWord.Of64($"unchecked((ulong){dto}.Offset.Ticks)"));
                 return true;
 
@@ -1418,7 +1424,7 @@ internal sealed class Emitter
                 return $"{KnownTypes.DeqHashCode}.Hash({KnownTypes.DeqHelpers}.DateTimeBits({value}))";
 
             case LeafRule.DateTimeOffset:
-                return $"{KnownTypes.DeqHashCode}.Combine64(unchecked((ulong){value}.Ticks), unchecked((ulong){value}.Offset.Ticks))";
+                return $"{KnownTypes.DeqHashCode}.Combine64(unchecked((ulong){value}.UtcTicks), unchecked((ulong){value}.Offset.Ticks))";
 
             case LeafRule.FloatAggregate:
                 return Combine(type.AggregateComponents.Select(c => c.IsDouble
@@ -1707,7 +1713,7 @@ internal sealed class Emitter
             {
                 if (type.Kind == TypeKind.ArraySegment)
                     _w.If("o.Count == 0", "return 1;");
-                _w.Return(HashSpanCall(type, element, spanOf));
+                EmitSpanHashReturn(type, element, spanOf);
             }
             else
             {
@@ -2378,7 +2384,7 @@ internal sealed class Emitter
             }
             else if (SpanAvailable(type))
             {
-                _w.Return(HashSpanCall(type, element, SpanOf(type, "o")));
+                EmitSpanHashReturn(type, element, SpanOf(type, "o"));
             }
             else
             {
@@ -2477,6 +2483,36 @@ internal sealed class Emitter
         return $"{KnownTypes.DeqHashCode}.HashSpan<{element.GlobalName}, {OpsName(container)}>({span}{HashDepthArg(container)})";
     }
 
+    /// <summary>Whether a span of <paramref name="element"/> is hashed by a loop in the generated core rather than through <c>HashSpan</c>.</summary>
+    /// <remarks>
+    /// Not where the element is in the container's own cycle: there the level-1 hash of an element is shallow, a
+    /// count or a few words, and the unrolled generic loop is the faster form for such cheap hashes.
+    /// </remarks>
+    private bool StreamsSpanOf(TypeModel container, TypeModel element) =>
+        !element.IsValueType && !container.ElementIsSameScc && _model.Capabilities.StreamReferenceSpans;
+
+    /// <summary>
+    /// Returns a container's hash over <paramref name="span"/>. Value-type elements go through <c>HashSpan</c>, which the
+    /// JIT specializes and inlines the element hash into. For a reference type that generic loop is code shared by
+    /// every reference type, and each element hash in it is an indirect call through a runtime lookup; the same stream
+    /// written here as a loop calls the element hash directly. Both forms produce the same value.
+    /// </summary>
+    private void EmitSpanHashReturn(TypeModel container, TypeModel element, string span)
+    {
+        if (!StreamsSpanOf(container, element))
+        {
+            _w.Return(HashSpanCall(container, element, span));
+            return;
+        }
+
+        _w.Local($"global::System.ReadOnlySpan<{element.GlobalName}> items = {span};");
+        _w.Local($"{KnownTypes.DeqHashCode}.Streaming stream = default;");
+        using (_w.For("items.Length"))
+            _w.Line($"stream.Add({ElementHashForContainer(container, element, "items[i]")});");
+
+        _w.Return("stream.ToHashCode()");
+    }
+
     /// <summary>The ops struct of a container whose hash called <c>HashSpan</c>; nothing for one that did not.</summary>
     private void EmitHashOps(TypeModel container, TypeModel element)
     {
@@ -2509,6 +2545,12 @@ internal sealed class Emitter
                 element.LeafRule != LeafRule.Custom && element.LeafRule != LeafRule.Enum) _w.Return("global::System.MemoryExtensions.SequenceEqual(xs, ys)");
             else
             {
+                // Identical bytes are equal values, so one memory compare answers for two equal spans whose padding
+                // agrees, the common case; the loop below decides for everything else. A bit-block leaf on an asset
+                // without the block helpers gets the same compare this way.
+                if (_model.Capabilities.BytePrecheck && element.BytesImplyEqual && !BlockElement(element))
+                    _w.If($"{KnownTypes.DeqCollections}.SameBytes(xs, ys, {(element.Kind == TypeKind.Nullable ? "false" : "true")})", "return true;");
+
                 using (_w.For("xs.Length")) _w.If($"!({Eq(element, "xs[i]", "ys[i]")})", "return false;");
                 _w.Return("true");
             }
@@ -2536,6 +2578,15 @@ internal sealed class Emitter
             using (GuardScope(type))
             {
                 EmitSpanCompare(element);
+
+                // A side without a span is nearly always a collection all the same: above a count that pays for two
+                // rented buffers, each such side is copied in one block and the blocks compare as bytes.
+                if (BlockElement(element))
+                {
+                    var flag = BlockGuard(element) is { } guard ? $"{guard} && " : string.Empty;
+                    _w.If($"{flag}count >= {KnownTypes.DeqBlocks}.CopyEqualsMinimumCount && {KnownTypes.DeqBlocks}.TryCopyEquals<{element.GlobalName}>(xi, yi, count, out bool copied)", "return copied;");
+                }
+
                 using (_w.For("count")) _w.If($"!({Eq(element, "xi[i]", "yi[i]")})", "return false;");
                 _w.Return("true");
             }
@@ -2628,14 +2679,27 @@ internal sealed class Emitter
         if (_model.Capabilities.HasImmutableArray)
         {
             var immutable = $"global::System.Collections.Immutable.ImmutableArray<{element.GlobalName}>";
-            if (ImmutableSpans)
+            if (ImmutableSpans && !StreamsSpanOf(container, element))
                 _w.If($"{o} is {immutable} io", $"return io.IsDefault ? 0 : {HashSpanCall(container, element, "io.AsSpan()")};");
+            else if (ImmutableSpans)
+            {
+                using (_w.If($"{o} is {immutable} io"))
+                {
+                    _w.If("io.IsDefault", "return 0;");
+                    EmitSpanHashReturn(container, element, "io.AsSpan()");
+                }
+            }
             else
                 _w.If($"{o} is {immutable} io && io.IsDefault", "return 0;");
         }
 
-        if (_model.Capabilities.HasReadOnlySpan)
+        if (_model.Capabilities.HasReadOnlySpan && !StreamsSpanOf(container, element))
             _w.If($"{KnownTypes.DeqCollections}.TryGetSpan({o}, out global::System.ReadOnlySpan<{element.GlobalName}> s)", $"return {HashSpanCall(container, element, "s")};");
+        else if (_model.Capabilities.HasReadOnlySpan)
+        {
+            using (_w.If($"{KnownTypes.DeqCollections}.TryGetSpan({o}, out global::System.ReadOnlySpan<{element.GlobalName}> s)"))
+                EmitSpanHashReturn(container, element, "s");
+        }
     }
 
     private void EmitEnumerableCores(TypeModel type)

@@ -263,6 +263,10 @@ internal sealed record TypeModel(
     // size in bytes, or 0 when it is not one; a struct also carries the runtime size checks that must hold.
     int BitBlockSize,
     EquatableArray<BitBlockCheck> BitBlockChecks,
+    // Identical storage bytes imply equal values: the type holds no reference and its rule reads nothing but its own
+    // storage. Weaker than a bit block, which is the converse too: padding, a nullable's unused payload and a
+    // DateTimeOffset's unused bytes may differ between equal values.
+    bool BytesImplyEqual,
     // The [Obsolete] that naming this type uses, as source to repeat on its comparer and convenience property; null
     // when nothing in the name is obsolete.
     string? ObsoleteAttribute = null)

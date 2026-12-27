@@ -55,7 +55,15 @@ internal static class CapabilityProbe
             HasRequiresDynamicCode: Find(compilation, KnownTypes.RequiresDynamicCode) is not null,
             HasUnconditionalSuppressMessage: Find(compilation, KnownTypes.UnconditionalSuppressMessage) is not null,
             // The netstandard2.1 asset has no block helpers: System.IO.Hashing warns on the runtimes it serves.
-            HasFrameworkBlocks: Find(compilation, KnownTypes.Blocks) is not null);
+            HasFrameworkBlocks: Find(compilation, KnownTypes.Blocks) is not null,
+            // The netstandard2.0 asset has no SameBytes: System.Memory cannot make a span of bytes over a nullable.
+            HasFrameworkSameBytes: HasMethod(Find(compilation, KnownTypes.Collections), "SameBytes"),
+            // From .NET 8: the offset as the whole minutes it is stored in.
+            HasTotalOffsetMinutes: Find(compilation, "System.DateTimeOffset")?.GetMembers("TotalOffsetMinutes").Length > 0,
+            // Measured on .NET 10 and .NET 11: the generic span stream, shared code for every reference type, reaches each
+            // element hash through a runtime lookup, and a streaming loop in generated code is ahead of it wherever the
+            // element hash is a real call (a list of objects under Tree: 22% on both). Earlier runtimes were not measured.
+            StreamReferenceSpans: coreMajor >= 10);
     }
 
     /// <summary>

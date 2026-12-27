@@ -13,7 +13,8 @@ namespace DeepEquals.SourceGeneration.Framework;
 
 /// <summary>
 /// Unordered multiset equality for sets and dictionaries under the library's own element equality. Both sides are
-/// materialized and hashed once, sorted by <c>(hash, index)</c>, merged run by run, and entries inside a hash-collision
+/// materialized and hashed once. When no fingerprint repeats, the entries are paired through a table and compared.
+/// Otherwise both sides are sorted by <c>(hash, index)</c> and merged run by run, and entries inside a hash-collision
 /// run are matched exactly by augmenting paths, so equality is symmetric and independent of enumeration order.
 /// </summary>
 public static class DeepEqualsUnordered
@@ -265,6 +266,12 @@ public static class DeepEqualsUnordered
     private static bool Match<T, TW>(T[] xs, long[] xk, T[] ys, long[] yk, int count, int maxCollisionRun, Type collectionType, ref DeepEqualsState state, int depth)
         where TW : struct, IUnorderedOps<T>
     {
+        // Fingerprints are nearly always distinct, and then each entry has one possible partner, found through a table
+        // without sorting anything. The sort below is for the collections that hold one fingerprint twice.
+        var paired = PairDistinct<T, TW>(xs, xk, ys, yk, count, ref state, depth);
+        if (paired != Undecided)
+            return paired == Paired;
+
         Array.Sort(xk, 0, count);
         Array.Sort(yk, 0, count);
 
@@ -297,6 +304,114 @@ public static class DeepEqualsUnordered
         }
 
         return true;
+    }
+
+    private const int Undecided = -1;
+    private const int Unpaired = 0;
+    private const int Paired = 1;
+
+    /// <summary>Tables of at most this many slots live on the stack.</summary>
+    private const int StackSlots = 128;
+
+    /// <summary>A probe longer than this gives the comparison to the sorting path: a bound for inputs that cluster.</summary>
+    private const int MaxProbe = 32;
+
+    /// <summary>Slots are chosen by a multiply with a per-process odd constant, so no input is built to cluster.</summary>
+    private static readonly uint s_slotMultiplier = unchecked((uint)DeepEqualsHashCode.RandomSeed()) | 1;
+
+    /// <summary>
+    /// Pairs the two sides when the first holds no fingerprint twice: an open-addressed table of its entries by
+    /// fingerprint, at most half full, probed once by each entry of the second side in enumeration order. A slot holds
+    /// an entry's index plus one, negated once it has its partner. A fingerprint the first side lacks, or one the
+    /// second side holds twice, is a mismatch; a pair is compared as soon as it is found.
+    /// </summary>
+    /// <returns>
+    /// <see cref="Paired"/> or <see cref="Unpaired"/>, the answer; or <see cref="Undecided"/> when the first side
+    /// repeats a fingerprint or a probe ran long, before or after some pairs were compared. Comparing a pair again on
+    /// the sorting path gives the same answer, so giving up late costs time only.
+    /// </returns>
+    private static int PairDistinct<T, TW>(T[] xs, long[] xk, T[] ys, long[] yk, int count, ref DeepEqualsState state, int depth)
+        where TW : struct, IUnorderedOps<T>
+    {
+        if (count > 1 << 28)
+            return Undecided;
+
+        var capacity = 16;
+        var shift = 28;
+        while (capacity < count * 2)
+        {
+            capacity <<= 1;
+            shift--;
+        }
+
+        var pool = DeepEqualsPools<int>.Shared;
+        int[]? rented = null;
+        try
+        {
+            // Stack memory arrives zeroed; a rented array holds whatever its last user left.
+            var table = capacity <= StackSlots ? stackalloc int[capacity] : (rented = pool.Rent(capacity)).AsSpan(0, capacity);
+            if (rented is not null)
+                table.Clear();
+
+            var mask = capacity - 1;
+            var multiplier = s_slotMultiplier;
+
+            for (var i = 0; i < count; i++)
+            {
+                var hash = HashOf(xk[i]);
+                var slot = (int)(unchecked((uint)hash * multiplier) >> shift);
+                for (var probes = 0; ; probes++)
+                {
+                    var entry = table[slot];
+                    if (entry == 0)
+                    {
+                        table[slot] = i + 1;
+                        break;
+                    }
+
+                    if (HashOf(xk[entry - 1]) == hash || probes == MaxProbe)
+                        return Undecided;
+
+                    slot = (slot + 1) & mask;
+                }
+            }
+
+            for (var j = 0; j < count; j++)
+            {
+                var hash = HashOf(yk[j]);
+                var slot = (int)(unchecked((uint)hash * multiplier) >> shift);
+                for (var probes = 0; ; probes++)
+                {
+                    var entry = table[slot];
+                    if (entry == 0)
+                        return Unpaired;   // a fingerprint the first side does not hold
+
+                    var index = entry > 0 ? entry - 1 : -entry - 1;
+                    if (HashOf(xk[index]) == hash)
+                    {
+                        if (entry < 0)
+                            return Unpaired;   // the second side holds it twice, the first once
+
+                        table[slot] = -entry;
+                        if (!default(TW).Equals(xs[index], ys[j], ref state, depth))
+                            return Unpaired;
+
+                        break;
+                    }
+
+                    if (probes == MaxProbe)
+                        return Undecided;
+
+                    slot = (slot + 1) & mask;
+                }
+            }
+
+            return Paired;
+        }
+        finally
+        {
+            if (rented is not null) pool.Return(rented);
+        }
     }
 
     /// <summary>Exact multiset matching inside one hash-collision run of length <paramref name="k"/> on both sides.</summary>

@@ -50,6 +50,70 @@ public sealed class UnorderedTests
         Sets(a, new HashSet<int> { 1, 2, 3, 4, 6 }, 5).Should().BeFalse();
     }
 
+    /// <summary>Hash is the value's low digits, so chosen values share a fingerprint or do not.</summary>
+    private struct ModuloHashIntOps : IDeepEqualsStatelessElementOps<int>
+    {
+        public bool Equals(int x, int y) => x == y;
+        public int GetHashCode(int x) => x % 1000;
+    }
+
+    private static bool ModuloSets(IEnumerable<int> x, IEnumerable<int> y, int count) =>
+        DeepEqualsUnordered.SetEquals<int, ModuloHashIntOps>(x, y, count, 64);
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(7)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(1000)]
+    [InlineData(20000)]
+    public void Sets_with_distinct_fingerprints_pair_through_the_table_at_every_size(int count)
+    {
+        using var pools = new PoolScope();
+        var x = Enumerable.Range(0, count).Select(i => i * 7 + 1).ToList();
+        var y = Enumerable.Reverse(x).ToList();
+        Sets(x, y, count).Should().BeTrue();
+
+        // One element replaced by a value the first side lacks; the sums differ, which is one way out.
+        var other = y.ToList();
+        other[count / 2] = -5;
+        Sets(x, other, count).Should().BeFalse();
+        pools.Ints.Outstanding.Should().Be(0, "a rented table goes back");
+        pools.Longs.Outstanding.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_fingerprint_missing_or_repeated_on_the_second_side_is_a_mismatch_even_when_the_sums_agree()
+    {
+        // Hashes are the values below 1000. Equal sums, different fingerprints: {1, 4} and {2, 3}.
+        ModuloSets([1, 4], [2, 3], 2).Should().BeFalse("no partner for 2");
+
+        // The first side holds 1, 2 and 6 once; the second holds 3 twice and 3: equal sums, a repeated fingerprint.
+        ModuloSets([1, 2, 6], [3, 1003, 3], 3).Should().BeFalse("the second side repeats a fingerprint the first holds at most once");
+        ModuloSets([3, 2, 4], [3, 1003, 3], 3).Should().BeFalse();
+
+        // Same fingerprints, one unequal pair: 5 against 1005.
+        ModuloSets([5, 6, 7], [7, 6, 1005], 3).Should().BeFalse("the pair with fingerprint 5 is compared and differs");
+        ModuloSets([5, 6, 7], [7, 6, 5], 3).Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_repeated_fingerprint_on_the_first_side_takes_the_sorting_path_with_the_same_answers()
+    {
+        // 5 and 1005 share a fingerprint on the first side, so the table gives up before comparing anything.
+        ModuloSets([5, 1005, 6], [1005, 6, 5], 3).Should().BeTrue("the run of two is matched exactly");
+        ModuloSets([5, 1005, 6], [5, 2005, 6], 3).Should().BeFalse("2005 has no equal partner in the run");
+        ModuloSets([5, 1005, 6], [5, 6, 1006], 3).Should().BeFalse("the runs have different lengths");
+
+        var x = Enumerable.Range(0, 500).Select(i => i % 250 * 1000 + i).ToList();   // every fingerprint below 500, values distinct
+        x[10] = x[11] + 1000;                                                        // two entries with fingerprint 11
+        var y = Enumerable.Reverse(x).ToList();
+        ModuloSets(x, y, 500).Should().BeTrue();
+        y[0] += 1000;
+        ModuloSets(x, y, 500).Should().BeFalse();
+    }
+
     [Fact]
     public void Empty_sets_are_equal_without_enumeration()
     {
