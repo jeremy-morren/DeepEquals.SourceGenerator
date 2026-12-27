@@ -7,6 +7,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Xunit;
@@ -150,7 +151,9 @@ public sealed class BytePrecheckTests
         if (Environment.Version.Major >= 10)
         {
             run.GeneratedSource.Should().Contain("stream.Add(_DeqHashCode.Hash(items[i]));", "the generic stream calls a reference type's hash indirectly");
-            run.GeneratedSource.Should().NotContain("HashSpan<string,");
+            Regex.Matches(run.GeneratedSource, "HashSpan<string,").Count.Should().Be(
+                Regex.Matches(run.GeneratedSource, @"if \(global::System\.OperatingSystem\.IsBrowser\(\)\)\s+return \S*HashSpan<string,").Count,
+                "only a browser, whose interpreter runs the loop slower, keeps the generic stream");
         }
         else
         {

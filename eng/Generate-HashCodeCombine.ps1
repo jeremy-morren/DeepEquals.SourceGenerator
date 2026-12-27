@@ -154,7 +154,7 @@ for ($n = 1; $n -le $MaxArity; $n++) {
     $sb.AppendLine('    {')
     $sb.AppendLine('        unchecked')
     $sb.AppendLine('        {')
-    $sb.AppendLine("            if (!HasNative64BitMultiply) return CombineHalves($arguments);")
+    $sb.AppendLine("            if (!HasNative64BitMultiply) return CombineNarrow($arguments);")
     $sb.AppendLine("            ulong acc = s_k0 + ${n}UL;")
     if ($n -gt 1) {
         $sb.AppendLine('#if NET5_0_OR_GREATER')
@@ -174,6 +174,30 @@ for ($n = 1; $n -le $MaxArity; $n++) {
     }
     $sb.AppendLine('            return (int)Avalanche(acc);')
     $sb.AppendLine('        }')
+    $sb.AppendLine('    }')
+    $sb.AppendLine('')
+
+    # Behind one name, so the 64-bit bodies stay as small to the JIT's inliner as they were. WebAssembly has 32-bit
+    # pointers but multiplies 64-bit words natively, so there the multilinear sum is the faster form; it is inlined
+    # because a call ends a trace of the Mono interpreter's compiler.
+    $sb.AppendLine("    /// <summary>The stream of a process with 32-bit pointers over ${noun}: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>")
+    $sb.AppendLine('    [MethodImpl(MethodImplOptions.AggressiveInlining)]')
+    $sb.AppendLine("    private static int CombineNarrow($parameters)")
+    $sb.AppendLine('    {')
+    $sb.AppendLine('#if NET5_0_OR_GREATER')
+    $sb.AppendLine('        unchecked')
+    $sb.AppendLine('        {')
+    $sb.AppendLine('            if (OperatingSystem.IsBrowser())')
+    $sb.AppendLine('            {')
+    $sb.AppendLine("                ulong acc = s_k0 + ${n}UL;")
+    for ($i = 1; $i -le $n; $i++) {
+        $sb.AppendLine("                acc += (uint)v$i * s_k$(2 * $i - 1) + (v$i >> 32) * s_k$(2 * $i);")
+    }
+    $sb.AppendLine('                return (int)Avalanche(acc);')
+    $sb.AppendLine('            }')
+    $sb.AppendLine('        }')
+    $sb.AppendLine('#endif')
+    $sb.AppendLine("        return CombineHalves($arguments);")
     $sb.AppendLine('    }')
     $sb.AppendLine('')
 

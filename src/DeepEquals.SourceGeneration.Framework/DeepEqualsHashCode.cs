@@ -101,7 +101,8 @@ public static partial class DeepEqualsHashCode
     // - A 64-bit process on an older runtime, and one word on any: a multilinear sum. Each 32-bit half is multiplied by its
     //   own 64-bit secret. A half and not the whole word: with odd secrets, adding 2^63 to two whole words would cancel.
     // - A 32-bit process: xxHash32 over the halves of each word (CombineHalves). A 64-bit multiply is several instructions
-    //   there, and both forms above measured two to four times slower.
+    //   there, and both forms above measured two to four times slower. A browser takes the multilinear sum all the same
+    //   (CombineNarrow): WebAssembly has 32-bit pointers but a native 64-bit multiply.
     //
     // The avalanche is what makes the sum non-linear in its terms, which a sum of entry hashes needs: with one xor-shift
     // and one high half in its place, two dictionaries that swap two values between two keys can hash alike.
@@ -227,9 +228,15 @@ public static partial class DeepEqualsHashCode
     /// the effect, and neither the netstandard assets, which .NET 10 never resolves, nor the .NET 11 asset has the call.
     /// </remarks>
 #if NET5_0_OR_GREATER && !NET11_0_OR_GREATER
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Hash(string? value) =>
+        OperatingSystem.IsBrowser() ? value is null ? 0 : value.GetHashCode() : HashCalled(value);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-#endif
+    private static int HashCalled(string? value)
+#else
     public static int Hash(string? value)
+#endif
     {
         if (value is null) return 0;
 #if NETSTANDARD2_0

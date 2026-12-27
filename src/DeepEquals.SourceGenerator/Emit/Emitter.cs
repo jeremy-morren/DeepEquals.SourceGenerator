@@ -2495,7 +2495,9 @@ internal sealed class Emitter
     /// Returns a container's hash over <paramref name="span"/>. Value-type elements go through <c>HashSpan</c>, which the
     /// JIT specializes and inlines the element hash into. For a reference type that generic loop is code shared by
     /// every reference type, and each element hash in it is an indirect call through a runtime lookup; the same stream
-    /// written here as a loop calls the element hash directly. Both forms produce the same value.
+    /// written here as a loop calls the element hash directly. Both forms produce the same value. The Mono interpreter,
+    /// which Blazor runs by default, is the exception: the loop costs it a call and a branch on the position for every
+    /// element, so a browser keeps <c>HashSpan</c>. The test is a constant to the JIT, which drops the call elsewhere.
     /// </summary>
     private void EmitSpanHashReturn(TypeModel container, TypeModel element, string span)
     {
@@ -2506,6 +2508,7 @@ internal sealed class Emitter
         }
 
         _w.Local($"global::System.ReadOnlySpan<{element.GlobalName}> items = {span};");
+        _w.If("global::System.OperatingSystem.IsBrowser()", $"return {HashSpanCall(container, element, "items")};");
         _w.Local($"{KnownTypes.DeqHashCode}.Streaming stream = default;");
         using (_w.For("items.Length"))
             _w.Line($"stream.Add({ElementHashForContainer(container, element, "items[i]")});");

@@ -164,11 +164,29 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1);
             ulong acc = s_k0 + 1UL;
             acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over one 64-bit word: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 1UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of one 64-bit word, low half first.</summary>
@@ -194,7 +212,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2);
             ulong acc = s_k0 + 2UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -204,6 +222,25 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 2 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 2UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 2 64-bit words, low half first.</summary>
@@ -235,7 +272,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3);
             ulong acc = s_k0 + 3UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -247,6 +284,26 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 3 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 3UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 3 64-bit words, low half first.</summary>
@@ -279,7 +336,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4);
             ulong acc = s_k0 + 4UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -292,6 +349,27 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 4 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 4UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 4 64-bit words, low half first.</summary>
@@ -328,7 +406,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5);
             ulong acc = s_k0 + 5UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -343,6 +421,28 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 5 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 5UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 5 64-bit words, low half first.</summary>
@@ -381,7 +481,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6);
             ulong acc = s_k0 + 6UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -397,6 +497,29 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 6 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 6UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 6 64-bit words, low half first.</summary>
@@ -437,7 +560,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7);
             ulong acc = s_k0 + 7UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -455,6 +578,30 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 7 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 7UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 7 64-bit words, low half first.</summary>
@@ -497,7 +644,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8);
             ulong acc = s_k0 + 8UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -516,6 +663,31 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 8 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 8UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 8 64-bit words, low half first.</summary>
@@ -560,7 +732,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9);
             ulong acc = s_k0 + 9UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -581,6 +753,32 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 9 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 9UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 9 64-bit words, low half first.</summary>
@@ -627,7 +825,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
             ulong acc = s_k0 + 10UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -649,6 +847,33 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 10 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 10UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 10 64-bit words, low half first.</summary>
@@ -697,7 +922,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
             ulong acc = s_k0 + 11UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -721,6 +946,34 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 11 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 11UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 11 64-bit words, low half first.</summary>
@@ -771,7 +1024,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
             ulong acc = s_k0 + 12UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -796,6 +1049,35 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 12 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 12UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 12 64-bit words, low half first.</summary>
@@ -848,7 +1130,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13);
             ulong acc = s_k0 + 13UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -875,6 +1157,36 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 13 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 13UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 13 64-bit words, low half first.</summary>
@@ -929,7 +1241,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14);
             ulong acc = s_k0 + 14UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -957,6 +1269,37 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 14 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 14UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 14 64-bit words, low half first.</summary>
@@ -1013,7 +1356,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
             ulong acc = s_k0 + 15UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1043,6 +1386,38 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 15 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 15UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 15 64-bit words, low half first.</summary>
@@ -1101,7 +1476,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16);
             ulong acc = s_k0 + 16UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1132,6 +1507,39 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 16 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 16UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 16 64-bit words, low half first.</summary>
@@ -1189,7 +1597,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17);
             ulong acc = s_k0 + 17UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1222,6 +1630,40 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 17 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 17UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 17 64-bit words, low half first.</summary>
@@ -1281,7 +1723,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18);
             ulong acc = s_k0 + 18UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1315,6 +1757,41 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 18 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 18UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 18 64-bit words, low half first.</summary>
@@ -1376,7 +1853,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19);
             ulong acc = s_k0 + 19UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1412,6 +1889,42 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 19 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 19UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 19 64-bit words, low half first.</summary>
@@ -1475,7 +1988,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
             ulong acc = s_k0 + 20UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1512,6 +2025,43 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 20 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 20UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 20 64-bit words, low half first.</summary>
@@ -1577,7 +2127,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21);
             ulong acc = s_k0 + 21UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1616,6 +2166,44 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 21 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 21UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 21 64-bit words, low half first.</summary>
@@ -1683,7 +2271,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22);
             ulong acc = s_k0 + 22UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1723,6 +2311,45 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 22 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 22UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 22 64-bit words, low half first.</summary>
@@ -1792,7 +2419,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23);
             ulong acc = s_k0 + 23UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1834,6 +2461,46 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 23 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 23UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 23 64-bit words, low half first.</summary>
@@ -1905,7 +2572,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24);
             ulong acc = s_k0 + 24UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1948,6 +2615,47 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 24 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 24UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 24 64-bit words, low half first.</summary>
@@ -2021,7 +2729,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25);
             ulong acc = s_k0 + 25UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2066,6 +2774,48 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 25 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 25UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 25 64-bit words, low half first.</summary>
@@ -2141,7 +2891,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26);
             ulong acc = s_k0 + 26UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2187,6 +2937,49 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 26 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 26UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 26 64-bit words, low half first.</summary>
@@ -2264,7 +3057,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27);
             ulong acc = s_k0 + 27UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2312,6 +3105,50 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 27 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 27UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 27 64-bit words, low half first.</summary>
@@ -2391,7 +3228,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28);
             ulong acc = s_k0 + 28UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2440,6 +3277,51 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 28 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 28UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                acc += (uint)v28 * s_k55 + (v28 >> 32) * s_k56;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 28 64-bit words, low half first.</summary>
@@ -2521,7 +3403,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
             ulong acc = s_k0 + 29UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2572,6 +3454,52 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 29 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 29UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                acc += (uint)v28 * s_k55 + (v28 >> 32) * s_k56;
+                acc += (uint)v29 * s_k57 + (v29 >> 32) * s_k58;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 29 64-bit words, low half first.</summary>
@@ -2655,7 +3583,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30);
             ulong acc = s_k0 + 30UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2707,6 +3635,53 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 30 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 30UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                acc += (uint)v28 * s_k55 + (v28 >> 32) * s_k56;
+                acc += (uint)v29 * s_k57 + (v29 >> 32) * s_k58;
+                acc += (uint)v30 * s_k59 + (v30 >> 32) * s_k60;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 30 64-bit words, low half first.</summary>
@@ -2792,7 +3767,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31);
             ulong acc = s_k0 + 31UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2846,6 +3821,54 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 31 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 31UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                acc += (uint)v28 * s_k55 + (v28 >> 32) * s_k56;
+                acc += (uint)v29 * s_k57 + (v29 >> 32) * s_k58;
+                acc += (uint)v30 * s_k59 + (v30 >> 32) * s_k60;
+                acc += (uint)v31 * s_k61 + (v31 >> 32) * s_k62;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 31 64-bit words, low half first.</summary>
@@ -2933,7 +3956,7 @@ public static partial class DeepEqualsHashCode
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
+            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
             ulong acc = s_k0 + 32UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2988,6 +4011,55 @@ public static partial class DeepEqualsHashCode
 #endif
             return (int)Avalanche(acc);
         }
+    }
+
+    /// <summary>The stream of a process with 32-bit pointers over 32 64-bit words: the multilinear sum in a browser, xxHash32 over the halves elsewhere.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CombineNarrow(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31, ulong v32)
+    {
+#if NET5_0_OR_GREATER
+        unchecked
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                ulong acc = s_k0 + 32UL;
+                acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
+                acc += (uint)v2 * s_k3 + (v2 >> 32) * s_k4;
+                acc += (uint)v3 * s_k5 + (v3 >> 32) * s_k6;
+                acc += (uint)v4 * s_k7 + (v4 >> 32) * s_k8;
+                acc += (uint)v5 * s_k9 + (v5 >> 32) * s_k10;
+                acc += (uint)v6 * s_k11 + (v6 >> 32) * s_k12;
+                acc += (uint)v7 * s_k13 + (v7 >> 32) * s_k14;
+                acc += (uint)v8 * s_k15 + (v8 >> 32) * s_k16;
+                acc += (uint)v9 * s_k17 + (v9 >> 32) * s_k18;
+                acc += (uint)v10 * s_k19 + (v10 >> 32) * s_k20;
+                acc += (uint)v11 * s_k21 + (v11 >> 32) * s_k22;
+                acc += (uint)v12 * s_k23 + (v12 >> 32) * s_k24;
+                acc += (uint)v13 * s_k25 + (v13 >> 32) * s_k26;
+                acc += (uint)v14 * s_k27 + (v14 >> 32) * s_k28;
+                acc += (uint)v15 * s_k29 + (v15 >> 32) * s_k30;
+                acc += (uint)v16 * s_k31 + (v16 >> 32) * s_k32;
+                acc += (uint)v17 * s_k33 + (v17 >> 32) * s_k34;
+                acc += (uint)v18 * s_k35 + (v18 >> 32) * s_k36;
+                acc += (uint)v19 * s_k37 + (v19 >> 32) * s_k38;
+                acc += (uint)v20 * s_k39 + (v20 >> 32) * s_k40;
+                acc += (uint)v21 * s_k41 + (v21 >> 32) * s_k42;
+                acc += (uint)v22 * s_k43 + (v22 >> 32) * s_k44;
+                acc += (uint)v23 * s_k45 + (v23 >> 32) * s_k46;
+                acc += (uint)v24 * s_k47 + (v24 >> 32) * s_k48;
+                acc += (uint)v25 * s_k49 + (v25 >> 32) * s_k50;
+                acc += (uint)v26 * s_k51 + (v26 >> 32) * s_k52;
+                acc += (uint)v27 * s_k53 + (v27 >> 32) * s_k54;
+                acc += (uint)v28 * s_k55 + (v28 >> 32) * s_k56;
+                acc += (uint)v29 * s_k57 + (v29 >> 32) * s_k58;
+                acc += (uint)v30 * s_k59 + (v30 >> 32) * s_k60;
+                acc += (uint)v31 * s_k61 + (v31 >> 32) * s_k62;
+                acc += (uint)v32 * s_k63 + (v32 >> 32) * s_k64;
+                return (int)Avalanche(acc);
+            }
+        }
+#endif
+        return CombineHalves(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
     }
 
     /// <summary>The seeded xxHash32 stream over the halves of 32 64-bit words, low half first.</summary>
