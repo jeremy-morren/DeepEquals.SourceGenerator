@@ -83,7 +83,7 @@ public static class DeepEqualsBlocks
     /// Bitwise equality of two sequences of <paramref name="count"/> bit-block elements each, at least one of which has
     /// no span: every side that has none but is a collection is copied in one block, and the blocks compare as bytes.
     /// Returns false, leaving the answer to the caller's element loop, when a side offers neither a span nor a
-    /// collection of exactly <paramref name="count"/> elements.
+    /// collection of exactly <paramref name="count"/> elements that can be copied.
     /// </summary>
     public static bool TryCopyEquals<T>(IEnumerable<T> x, IEnumerable<T> y, int count, out bool equal) where T : unmanaged
     {
@@ -115,9 +115,28 @@ public static class DeepEqualsBlocks
             return false;
 
         buffer = pool.Rent(Math.Max(count, 1));
-        collection.CopyTo(buffer, 0);
+        if (!TryCopy(collection, buffer))
+            return false;
+
         block = new ReadOnlySpan<T>(buffer, 0, count);
         return true;
+    }
+
+    /// <summary>
+    /// Copies a collection in one call. Returns false when it does not support that, as lists that compute their
+    /// elements may not: their indexer or enumerator then supplies the elements, and the result is the same.
+    /// </summary>
+    private static bool TryCopy<T>(ICollection<T> collection, T[] buffer)
+    {
+        try
+        {
+            collection.CopyTo(buffer, 0);
+            return true;
+        }
+        catch (Exception e) when (e is NotSupportedException or NotImplementedException)
+        {
+            return false;
+        }
     }
 
     // ----- Hashing ----------------------------------------------------------------------------------------------------
@@ -181,8 +200,8 @@ public static class DeepEqualsBlocks
         if (DeepEqualsCollections.TryGetSpan(list, out var span))
             return HashBlock(span);
 
-        if (list is ICollection<T> collection)
-            return HashCollection(collection);
+        if (list is ICollection<T> collection && TryHashCollection(collection, out var hash))
+            return hash;
 
         var count = list.Count;
         if (count <= StackCopyBytes / Unsafe.SizeOf<T>())
@@ -213,23 +232,30 @@ public static class DeepEqualsBlocks
     /// The hash of a list of bit-block elements: its span when it has one, otherwise a copy through <c>CopyTo</c>,
     /// one bulk move into a pooled buffer, which beats an indexer walk even for a short list.
     /// </summary>
-    public static int HashList<T>(IList<T> list) where T : unmanaged =>
-        DeepEqualsCollections.TryGetSpan(list, out var span) ? HashBlock(span) : HashCollection(list);
+    public static int HashList<T>(IList<T> list) where T : unmanaged => HashEnumerable(list);
 
     /// <summary>
     /// The hash of a collection's elements in the order <c>CopyTo</c> writes them, which is the order it enumerates and
     /// indexes them: one interface call and, for the collections that wrap an array, one memory move, where an indexer
-    /// or enumerator walk costs an interface call per element.
+    /// or enumerator walk costs an interface call per element. Returns false for a collection that cannot be copied.
     /// </summary>
-    private static int HashCollection<T>(ICollection<T> collection) where T : unmanaged
+    private static bool TryHashCollection<T>(ICollection<T> collection, out int hash) where T : unmanaged
     {
         var count = collection.Count;
+        if (count == 0)
+        {
+            // Nothing to copy, and a default ArraySegment<T>, which counts 0, throws when asked to.
+            hash = HashBlock(ReadOnlySpan<T>.Empty);
+            return true;
+        }
+
         var pool = DeepEqualsPools<T>.Shared;
-        var buffer = pool.Rent(Math.Max(count, 1));
+        var buffer = pool.Rent(count);
         try
         {
-            collection.CopyTo(buffer, 0);
-            return HashBlock(new ReadOnlySpan<T>(buffer, 0, count));
+            var copied = TryCopy(collection, buffer);
+            hash = copied ? HashBlock(new ReadOnlySpan<T>(buffer, 0, count)) : 0;
+            return copied;
         }
         finally
         {
@@ -248,8 +274,8 @@ public static class DeepEqualsBlocks
         if (DeepEqualsCollections.TryGetSpan(items, out var span))
             return HashBlock(span);
 
-        if (items is ICollection<T> collection)
-            return HashCollection(collection);
+        if (items is ICollection<T> collection && TryHashCollection(collection, out var hash))
+            return hash;
 
         var capacity = items switch
         {

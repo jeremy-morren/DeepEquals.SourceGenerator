@@ -218,15 +218,15 @@ public static partial class DeepEqualsHashCode
     /// hit the collision cap.
     /// </summary>
     /// <remarks>
-    /// Not inlined in the assets that run on .NET 10 or earlier. Left to itself the .NET 10 JIT inlines this and
+    /// Not inlined in the assets that can run on .NET 10. Left to itself the .NET 10 JIT inlines this and
     /// <see cref="string.GetHashCode()"/> down to the Marvin loop, and a method that ends up holding two such loops,
     /// from one stream or from hash cores inlined into each other, runs them at about one and a half times the cost of
     /// two calls: two 12-character strings hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20
     /// on a Neoverse N2 (docs/Performance.md 1.13 on the performance branch). Which methods end up with two depends on what the JIT inlines on
     /// profile, so the call is unconditional; it costs about a nanosecond per string. .NET 8 and .NET 11 do not show
-    /// the effect, and an asset built for .NET 11 leaves the choice to the JIT.
+    /// the effect, and neither the netstandard assets, which .NET 10 never resolves, nor the .NET 11 asset has the call.
     /// </remarks>
-#if !NET11_0_OR_GREATER
+#if NET5_0_OR_GREATER && !NET11_0_OR_GREATER
     [MethodImpl(MethodImplOptions.NoInlining)]
 #endif
     public static int Hash(string? value)

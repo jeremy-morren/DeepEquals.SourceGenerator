@@ -171,6 +171,64 @@ public sealed class BlocksTests : IDisposable
         pools.Ints.Outstanding.Should().Be(0);
     }
 
+    /// <summary>A list that computes its elements and supports no bulk copy, as virtualised lists do.</summary>
+    private sealed class Uncopyable(int count, Exception refusal) : IReadOnlyList<int>, IList<int>
+    {
+        public int this[int index] { get => index * 7; set => throw new NotSupportedException(); }
+        public int Count => count;
+        public bool IsReadOnly => true;
+        public void CopyTo(int[] array, int arrayIndex) => throw refusal;
+        public IEnumerator<int> GetEnumerator() => Enumerable.Range(0, count).Select(i => i * 7).GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        public int IndexOf(int item) => throw new NotSupportedException();
+        public bool Contains(int item) => throw new NotSupportedException();
+        public void Insert(int index, int item) => throw new NotSupportedException();
+        public void RemoveAt(int index) => throw new NotSupportedException();
+        public void Add(int item) => throw new NotSupportedException();
+        public bool Remove(int item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(1000)]
+    public void A_collection_that_cannot_be_copied_is_read_through_its_indexer_or_enumerator(int count)
+    {
+        using var pools = new PoolScope();
+        var array = Enumerable.Range(0, count).Select(i => i * 7).ToArray();
+        var expected = DeepEqualsBlocks.HashBlock<int>(array);
+        foreach (var refusal in new Exception[] { new NotSupportedException(), new NotImplementedException() })
+        {
+            var list = new Uncopyable(count, refusal);
+            DeepEqualsBlocks.HashReadOnlyList(list).Should().Be(expected);
+            DeepEqualsBlocks.HashList(list).Should().Be(expected);
+            DeepEqualsBlocks.HashEnumerable(list).Should().Be(expected);
+            DeepEqualsBlocks.TryCopyEquals(list, array, count, out _).Should().BeFalse("the caller's element loop decides");
+            DeepEqualsBlocks.TryCopyEquals(array, list, count, out _).Should().BeFalse("the caller's element loop decides");
+        }
+    }
+
+    [Fact]
+    public void A_failure_inside_a_supported_copy_still_reaches_the_caller()
+    {
+        using var pools = new PoolScope();
+        var list = new Uncopyable(5, new FormatException());
+        FluentActions.Invoking(() => DeepEqualsBlocks.HashReadOnlyList(list)).Should().Throw<FormatException>();
+    }
+
+    [Fact]
+    public void A_default_array_segment_hashes_as_empty()
+    {
+        // It counts 0 elements, but its CopyTo throws because it has no array.
+        var expected = DeepEqualsBlocks.HashBlock<int>(Array.Empty<int>());
+        DeepEqualsBlocks.HashReadOnlyList<int>(default(ArraySegment<int>)).Should().Be(expected);
+        DeepEqualsBlocks.HashList<int>(default(ArraySegment<int>)).Should().Be(expected);
+        DeepEqualsBlocks.HashEnumerable<int>(default(ArraySegment<int>)).Should().Be(expected);
+    }
+
     [Fact]
     public void TryCopyEquals_compares_any_mix_of_spans_and_collections_and_declines_the_rest()
     {

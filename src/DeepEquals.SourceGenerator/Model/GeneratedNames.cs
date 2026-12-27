@@ -28,6 +28,9 @@ internal static class GeneratedNames
 
     public static string EqualsSpanOf(string shortName) => string.Concat("Equals_SpanOf", shortName);
 
+    /// <summary>The element loop of a list interface, apart from the core that first tries to compare whole blocks.</summary>
+    public static string EqualsElements(string shortName) => string.Concat("EqualsElements_", shortName);
+
     /// <summary>
     /// The full hash at level 1 (the public one), <c>ShallowHashCode_T</c> at level 0, and <c>MatchHashCode_T_L{n}</c>
     /// for the deeper levels the matching fingerprint uses.
@@ -93,6 +96,7 @@ internal static class GeneratedNames
             EqualsMembers(shortName),
             EqualsBoxed(shortName),
             EqualsSpanOf(shortName),
+            EqualsElements(shortName),
             Kind(shortName),
             BoxedKind(shortName),
             Ops(shortName),

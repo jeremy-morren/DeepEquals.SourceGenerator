@@ -211,6 +211,7 @@ public sealed class BytePrecheckTests
 
         run.GeneratedSource.Should().Contain("count >= _DeqBlocks.CopyEqualsMinimumCount && _DeqBlocks.TryCopyEquals<double>(xi, yi, count, out bool copied)");
         run.GeneratedSource.Should().Contain("Point3_IsBitBlock && count >= _DeqBlocks.CopyEqualsMinimumCount && _DeqBlocks.TryCopyEquals<global::Tests.Point3>(");
+        run.GeneratedSource.Should().Contain("return EqualsElements_IReadOnlyListOfDouble(xi, yi, count);", "a profile of long lists only must not mark the loop as never run");
 
         var items = Enumerable.Range(0, count).Select(i => i * 0.25).ToArray();
         items[count - 1] = 0.0;

@@ -2566,6 +2566,7 @@ internal sealed class Emitter
         var element = Type(type.ElementTypeId);
         var p = Param(type);
         var iface = type.CollectionInterfaceGlobalName.Length > 0 ? type.CollectionInterfaceGlobalName : type.GlobalName;
+        var block = BlockElement(element);
 
         using (_w.Member($"private static bool {GeneratedNames.Equals(type.ShortName)}({p} x, {p} y{StateParam(type)})"))
         {
@@ -2580,16 +2581,33 @@ internal sealed class Emitter
                 EmitSpanCompare(element);
 
                 // A side without a span is nearly always a collection all the same: above a count that pays for two
-                // rented buffers, each such side is copied in one block and the blocks compare as bytes.
-                if (BlockElement(element))
+                // rented buffers, each such side is copied in one block and the blocks compare as bytes. The element loop is
+                // then a method of its own: the JIT compiles a method from what its first calls did, and where those were
+                // all long lists a loop in here would count as never run, and stay slow for the short lists that follow.
+                if (block)
                 {
                     var flag = BlockGuard(element) is { } guard ? $"{guard} && " : string.Empty;
                     _w.If($"{flag}count >= {KnownTypes.DeqBlocks}.CopyEqualsMinimumCount && {KnownTypes.DeqBlocks}.TryCopyEquals<{element.GlobalName}>(xi, yi, count, out bool copied)", "return copied;");
+                    _w.Return($"{GeneratedNames.EqualsElements(type.ShortName)}(xi, yi, count)");
                 }
-
-                using (_w.For("count")) _w.If($"!({Eq(element, "xi[i]", "yi[i]")})", "return false;");
-                _w.Return("true");
+                else
+                {
+                    EmitElementLoop();
+                }
             }
+        }
+
+        // Bit-block elements are leaves: comparing them needs no state.
+        if (block)
+        {
+            using (_w.Member($"private static bool {GeneratedNames.EqualsElements(type.ShortName)}({iface} xi, {iface} yi, int count)"))
+                EmitElementLoop();
+        }
+
+        void EmitElementLoop()
+        {
+            using (_w.For("count")) _w.If($"!({Eq(element, "xi[i]", "yi[i]")})", "return false;");
+            _w.Return("true");
         }
 
         var listBlockOnly = false;
