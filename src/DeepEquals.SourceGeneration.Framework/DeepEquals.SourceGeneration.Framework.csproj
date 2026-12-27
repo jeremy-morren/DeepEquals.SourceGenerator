@@ -12,6 +12,8 @@
 This is the accompanying package for DeepEquals.SourceGenerator and is not intended to be referenced directly.</Description>
 
         <LangVersion>13</LangVersion>
+        <!-- For sizeof(nint) only: the one form of the pointer size that is a constant when the JIT reads a method. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <Nullable>enable</Nullable>
         <ImplicitUsings>disable</ImplicitUsings>
         

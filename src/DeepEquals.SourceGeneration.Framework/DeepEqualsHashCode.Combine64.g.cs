@@ -160,11 +160,11 @@ public static partial class DeepEqualsHashCode
 
     /// <summary>Hashes one 64-bit word with the seeded 64-bit stream.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Combine64(ulong v1)
+    public static unsafe int Combine64(ulong v1)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1);
+            if (sizeof(nint) != 8) return CombineNarrow(v1);
             ulong acc = s_k0 + 1UL;
             acc += (uint)v1 * s_k1 + (v1 >> 32) * s_k2;
             return (int)Avalanche(acc);
@@ -208,11 +208,11 @@ public static partial class DeepEqualsHashCode
 
     /// <summary>Hashes 2 64-bit words with the seeded 64-bit stream.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Combine64(ulong v1, ulong v2)
+    public static unsafe int Combine64(ulong v1, ulong v2)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2);
             ulong acc = s_k0 + 2UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -268,11 +268,11 @@ public static partial class DeepEqualsHashCode
 
     /// <summary>Hashes 3 64-bit words with the seeded 64-bit stream.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Combine64(ulong v1, ulong v2, ulong v3)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3);
             ulong acc = s_k0 + 3UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -332,11 +332,11 @@ public static partial class DeepEqualsHashCode
 
     /// <summary>Hashes 4 64-bit words with the seeded 64-bit stream.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4);
             ulong acc = s_k0 + 4UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -402,11 +402,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5);
             ulong acc = s_k0 + 5UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -477,11 +477,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6);
             ulong acc = s_k0 + 6UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -556,11 +556,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7);
             ulong acc = s_k0 + 7UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -640,11 +640,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8);
             ulong acc = s_k0 + 8UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -728,11 +728,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9);
             ulong acc = s_k0 + 9UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -821,11 +821,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
             ulong acc = s_k0 + 10UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -918,11 +918,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
             ulong acc = s_k0 + 11UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1020,11 +1020,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
             ulong acc = s_k0 + 12UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1126,11 +1126,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13);
             ulong acc = s_k0 + 13UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1237,11 +1237,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14);
             ulong acc = s_k0 + 14UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1352,11 +1352,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
             ulong acc = s_k0 + 15UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1472,11 +1472,11 @@ public static partial class DeepEqualsHashCode
 #if NET5_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16);
             ulong acc = s_k0 + 16UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1593,11 +1593,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 17 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17);
             ulong acc = s_k0 + 17UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1719,11 +1719,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 18 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18);
             ulong acc = s_k0 + 18UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1849,11 +1849,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 19 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19);
             ulong acc = s_k0 + 19UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -1984,11 +1984,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 20 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
             ulong acc = s_k0 + 20UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2123,11 +2123,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 21 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21);
             ulong acc = s_k0 + 21UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2267,11 +2267,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 22 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22);
             ulong acc = s_k0 + 22UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2415,11 +2415,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 23 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23);
             ulong acc = s_k0 + 23UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2568,11 +2568,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 24 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24);
             ulong acc = s_k0 + 24UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2725,11 +2725,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 25 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25);
             ulong acc = s_k0 + 25UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -2887,11 +2887,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 26 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26);
             ulong acc = s_k0 + 26UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3053,11 +3053,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 27 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27);
             ulong acc = s_k0 + 27UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3224,11 +3224,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 28 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28);
             ulong acc = s_k0 + 28UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3399,11 +3399,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 29 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
             ulong acc = s_k0 + 29UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3579,11 +3579,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 30 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30);
             ulong acc = s_k0 + 30UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3763,11 +3763,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 31 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31);
             ulong acc = s_k0 + 31UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);
@@ -3952,11 +3952,11 @@ public static partial class DeepEqualsHashCode
     }
 
     /// <summary>Hashes 32 64-bit words with the seeded 64-bit stream.</summary>
-    public static int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31, ulong v32)
+    public static unsafe int Combine64(ulong v1, ulong v2, ulong v3, ulong v4, ulong v5, ulong v6, ulong v7, ulong v8, ulong v9, ulong v10, ulong v11, ulong v12, ulong v13, ulong v14, ulong v15, ulong v16, ulong v17, ulong v18, ulong v19, ulong v20, ulong v21, ulong v22, ulong v23, ulong v24, ulong v25, ulong v26, ulong v27, ulong v28, ulong v29, ulong v30, ulong v31, ulong v32)
     {
         unchecked
         {
-            if (!HasNative64BitMultiply) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
+            if (sizeof(nint) != 8) return CombineNarrow(v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
             ulong acc = s_k0 + 32UL;
 #if NET5_0_OR_GREATER
             acc += Fold(v1 ^ s_k1, v2 ^ s_k2);

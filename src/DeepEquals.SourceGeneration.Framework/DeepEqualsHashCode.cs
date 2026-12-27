@@ -104,15 +104,12 @@ public static partial class DeepEqualsHashCode
     //   there, and both forms above measured two to four times slower. A browser takes the multilinear sum all the same
     //   (CombineNarrow): WebAssembly has 32-bit pointers but a native 64-bit multiply.
     //
+    // The process is told by sizeof(nint) and nothing else. That is a constant when the JIT reads the method, so the other
+    // form is never looked at. Behind a property, IntPtr.Size included, it is a constant only once the getter is inlined:
+    // by then the calls of the form not taken were inlined too, and had used up the inlining budget of the caller.
+    //
     // The avalanche is what makes the sum non-linear in its terms, which a sum of entry hashes needs: with one xor-shift
     // and one high half in its place, two dictionaries that swap two values between two keys can hash alike.
-
-    /// <summary>Whether the process multiplies 64-bit words in one instruction. A constant to the JIT, which drops the other branch.</summary>
-    private static bool HasNative64BitMultiply
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => IntPtr.Size == 8;
-    }
 
 #if NET5_0_OR_GREATER
     /// <summary>
@@ -229,8 +226,8 @@ public static partial class DeepEqualsHashCode
     /// </remarks>
 #if NET5_0_OR_GREATER && !NET11_0_OR_GREATER
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int Hash(string? value) =>
-        OperatingSystem.IsBrowser() ? value is null ? 0 : value.GetHashCode() : HashCalled(value);
+    public static unsafe int Hash(string? value) =>
+        sizeof(nint) == 4 && OperatingSystem.IsBrowser() ? value is null ? 0 : value.GetHashCode() : HashCalled(value);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int HashCalled(string? value)

@@ -2497,7 +2497,8 @@ internal sealed class Emitter
     /// every reference type, and each element hash in it is an indirect call through a runtime lookup; the same stream
     /// written here as a loop calls the element hash directly. Both forms produce the same value. The Mono interpreter,
     /// which Blazor runs by default, is the exception: the loop costs it a call and a branch on the position for every
-    /// element, so a browser keeps <c>HashSpan</c>. The test is a constant to the JIT, which drops the call elsewhere.
+    /// element, so a browser keeps <c>HashSpan</c>. The pointer size comes first because it is a constant when the JIT
+    /// reads the method, and the call after it then costs the core nothing elsewhere.
     /// </summary>
     private void EmitSpanHashReturn(TypeModel container, TypeModel element, string span)
     {
@@ -2508,7 +2509,7 @@ internal sealed class Emitter
         }
 
         _w.Local($"global::System.ReadOnlySpan<{element.GlobalName}> items = {span};");
-        _w.If("global::System.OperatingSystem.IsBrowser()", $"return {HashSpanCall(container, element, "items")};");
+        _w.If($"{KnownTypes.GlobalUnsafe}.SizeOf<global::System.IntPtr>() == 4 && global::System.OperatingSystem.IsBrowser()", $"return {HashSpanCall(container, element, "items")};");
         _w.Local($"{KnownTypes.DeqHashCode}.Streaming stream = default;");
         using (_w.For("items.Length"))
             _w.Line($"stream.Add({ElementHashForContainer(container, element, "items[i]")});");
@@ -2988,8 +2989,8 @@ internal sealed class Emitter
         if (part.Kind == TypeKind.Leaf && WideLeafWords(part, value, local, words))
             return;
 
-        words.Add(HashWord.Of(part, forMatching 
-            ? FingerprintWord(part, value) 
+        words.Add(HashWord.Of(part, forMatching
+            ? FingerprintWord(part, value)
             : HashOrOmit(part, value, level, sameScc) ?? "0"));
     }
 

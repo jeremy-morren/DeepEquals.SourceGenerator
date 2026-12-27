@@ -152,7 +152,7 @@ public sealed class BytePrecheckTests
         {
             run.GeneratedSource.Should().Contain("stream.Add(_DeqHashCode.Hash(items[i]));", "the generic stream calls a reference type's hash indirectly");
             Regex.Matches(run.GeneratedSource, "HashSpan<string,").Count.Should().Be(
-                Regex.Matches(run.GeneratedSource, @"if \(global::System\.OperatingSystem\.IsBrowser\(\)\)\s+return \S*HashSpan<string,").Count,
+                Regex.Matches(run.GeneratedSource, @"if \(\S*SizeOf<global::System\.IntPtr>\(\) == 4 && global::System\.OperatingSystem\.IsBrowser\(\)\)\s+return \S*HashSpan<string,").Count,
                 "only a browser, whose interpreter runs the loop slower, keeps the generic stream");
         }
         else

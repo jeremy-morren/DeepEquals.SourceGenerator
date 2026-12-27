@@ -150,11 +150,11 @@ for ($n = 1; $n -le $MaxArity; $n++) {
         $sb.AppendLine('    [MethodImpl(MethodImplOptions.AggressiveInlining)]')
         $sb.AppendLine('#endif')
     }
-    $sb.AppendLine("    public static int Combine64($parameters)")
+    $sb.AppendLine("    public static unsafe int Combine64($parameters)")
     $sb.AppendLine('    {')
     $sb.AppendLine('        unchecked')
     $sb.AppendLine('        {')
-    $sb.AppendLine("            if (!HasNative64BitMultiply) return CombineNarrow($arguments);")
+    $sb.AppendLine("            if (sizeof(nint) != 8) return CombineNarrow($arguments);")
     $sb.AppendLine("            ulong acc = s_k0 + ${n}UL;")
     if ($n -gt 1) {
         $sb.AppendLine('#if NET5_0_OR_GREATER')
