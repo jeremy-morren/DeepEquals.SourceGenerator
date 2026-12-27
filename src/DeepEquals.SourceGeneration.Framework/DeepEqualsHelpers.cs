@@ -99,6 +99,28 @@ public static class DeepEqualsHelpers
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GuidWord(in Guid value, int index) => Word(ref Unsafe.AsRef(in value), index);
 
+    /// <summary>
+    /// One of the two 64-bit words of a decimal's storage, for the 64-bit hash stream. The first word is the flags and
+    /// the high 32 bits of the magnitude, read as the two 32-bit fields the runtime stores them as and joined, so the read
+    /// forwards from a decimal that was just written; one 64-bit read spanning the two stores would stall.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong DecimalBits(in decimal value, int index)
+    {
+        ref var words = ref Unsafe.As<decimal, uint>(ref Unsafe.AsRef(in value));
+        return index == 0
+            ? words | ((ulong)Unsafe.Add(ref words, 1) << 32)
+            : Unsafe.Add(ref Unsafe.As<uint, ulong>(ref words), 1);
+    }
+
+    /// <summary>One of the two 64-bit words of a <see cref="Guid"/>; <see cref="Guid.GetHashCode"/> ignores six of its bytes.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong GuidBits(in Guid value, int index) => Bits(ref Unsafe.AsRef(in value), index);
+
+    /// <summary>The 64-bit word at <paramref name="index"/> of a value's storage, read in place.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ulong Bits<T>(ref T value, int index) where T : unmanaged => Unsafe.Add(ref Unsafe.As<T, ulong>(ref value), index);
+
     /// <summary>The 32-bit word at <paramref name="index"/> of a value's storage, read in place.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Word<T>(ref T value, int index) where T : unmanaged => Unsafe.Add(ref Unsafe.As<T, int>(ref value), index);

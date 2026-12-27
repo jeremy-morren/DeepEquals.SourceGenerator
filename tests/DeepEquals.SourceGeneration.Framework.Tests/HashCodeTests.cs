@@ -154,7 +154,7 @@ public sealed class HashCodeTests : IDisposable
         var b = 0x0000_0002_0000_0002L; // same lo ^ hi fold as a
         ((int)a ^ (int)(a >> 32)).Should().Be((int)b ^ (int)(b >> 32));
         DeepEqualsHashCode.Hash(a).Should().NotBe(DeepEqualsHashCode.Hash(b));
-        DeepEqualsHashCode.Hash(a).Should().Be(DeepEqualsHashCode.Combine(unchecked((int)a), (int)(a >> 32)));
+        DeepEqualsHashCode.Hash(a).Should().Be(DeepEqualsHashCode.Combine64(unchecked((ulong)a)), "a 64-bit leaf is one word of the 64-bit stream");
         DeepEqualsHashCode.Hash(unchecked((ulong)a)).Should().Be(DeepEqualsHashCode.Hash(a));
     }
 
