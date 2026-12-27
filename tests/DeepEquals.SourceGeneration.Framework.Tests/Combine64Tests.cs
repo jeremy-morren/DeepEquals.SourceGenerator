@@ -14,22 +14,19 @@ using Xunit;
 namespace DeepEquals.SourceGeneration.Framework.Tests;
 
 /// <summary>
-/// The 64-bit stream. Its definition differs per framework asset: a multiply-fold in the assets for .NET 5 and later,
-/// xxHash32 over the halves of each word in the netstandard assets, which the older legs of this project resolve.
+/// The 64-bit stream. In a 64-bit process it is a multiply-fold in the assets for .NET 5 and later and a multilinear sum
+/// in the netstandard assets, which the older legs of this project resolve, and for a single word everywhere; in a
+/// 32-bit process it is xxHash32 over the halves of each word.
 /// </summary>
 public sealed class Combine64Tests : IDisposable
 {
     private readonly uint _savedSeed = DeepEqualsHashCode.Seed;
-#if NET5_0_OR_GREATER
-    private readonly ulong[] _savedSecrets = DeepEqualsHashCode.FoldSecrets;
-#endif
+    private readonly ulong[] _savedSecrets = DeepEqualsHashCode.Secrets;
 
     public void Dispose()
     {
         DeepEqualsHashCode.Seed = _savedSeed;
-#if NET5_0_OR_GREATER
-        DeepEqualsHashCode.FoldSecrets = _savedSecrets;
-#endif
+        DeepEqualsHashCode.Secrets = _savedSecrets;
     }
 
     private static readonly MethodInfo[] Overloads = typeof(DeepEqualsHashCode).GetMethods().Where(m => m.Name == "Combine64").ToArray();
@@ -73,10 +70,38 @@ public sealed class Combine64Tests : IDisposable
         DeepEqualsHashCode.Pack(7).Should().Be(DeepEqualsHashCode.Pack(7, 0));
     }
 
-#if NET5_0_OR_GREATER
-    /// <summary>The fold stream written from its description, with the 128-bit product taken from <see cref="System.Numerics.BigInteger"/>.</summary>
+    /// <summary>The native stream written from its description, with the 128-bit product taken from <see cref="System.Numerics.BigInteger"/>.</summary>
     private static int Reference(ulong[] secrets, ulong[] words)
     {
+        if (IntPtr.Size != 8)
+            return ReferenceHalves(DeepEqualsHashCode.Seed, words);
+
+        unchecked
+        {
+            var n = words.Length;
+            var acc = secrets[0] + (ulong)n;
+#if NET5_0_OR_GREATER
+            var folds = n > 1;
+#else
+            var folds = false;
+#endif
+            if (folds)
+            {
+                for (var i = 0; i < n; i += 2)
+                    acc += Fold(words[i] ^ secrets[i + 1], i + 1 < n ? words[i + 1] ^ secrets[i + 2] : secrets[i + 2]);
+            }
+            else
+            {
+                for (var i = 0; i < n; i++)
+                    acc += (uint)words[i] * secrets[2 * i + 1] + (words[i] >> 32) * secrets[2 * i + 2];
+            }
+
+            acc ^= acc >> 37;
+            acc *= 0x165667919E3779F9UL;
+            acc ^= acc >> 32;
+            return (int)acc;
+        }
+
         static ulong Fold(ulong a, ulong b)
         {
             var product = new System.Numerics.BigInteger(a) * new System.Numerics.BigInteger(b);
@@ -84,38 +109,22 @@ public sealed class Combine64Tests : IDisposable
             var high = (ulong)(product >> 64);
             return high ^ low;
         }
-
-        unchecked
-        {
-            var n = words.Length;
-            var acc = secrets[0] + (ulong)n;
-            var i = 0;
-            for (; i + 2 <= n; i += 2)
-                acc += Fold(words[i] ^ secrets[i + 1], words[i + 1] ^ secrets[i + 2]);
-            if (i < n)
-                acc += Fold(words[i] ^ secrets[i + 1], secrets[i + 2]);
-
-            acc ^= acc >> 37;
-            acc *= 0x165667919E3779F9UL;
-            acc ^= acc >> 32;
-            return (int)acc;
-        }
     }
 
     [Theory]
     [InlineData(1UL)]
     [InlineData(0xDEADBEEFUL)]
-    public void Combine64_matches_the_fold_reference_for_every_arity(ulong secretSeed)
+    public void Combine64_matches_the_reference_for_every_arity(ulong secretSeed)
     {
-        var secrets = Sequence(secretSeed, DeepEqualsHashCode.FoldSecretCount);
-        DeepEqualsHashCode.FoldSecrets = secrets;
-        DeepEqualsHashCode.FoldSecrets.Should().Equal(secrets);
+        var secrets = Sequence(secretSeed, DeepEqualsHashCode.SecretCount);
+        DeepEqualsHashCode.Secrets = secrets;
+        DeepEqualsHashCode.Secrets.Should().Equal(secrets);
         for (var arity = 1; arity <= 32; arity++)
         {
             for (var trial = 0; trial < 20; trial++)
             {
                 var words = Sequence((ulong)(arity * 1000 + trial), arity);
-                Combine64(words).Should().Be(Reference(secrets, words), $"arity {arity} must be the fold stream");
+                Combine64(words).Should().Be(Reference(secrets, words), $"arity {arity} must be the native stream");
             }
 
             // Edge words: zero, all ones, and a word equal to its own secret, which zeroes that multiplicand.
@@ -131,7 +140,7 @@ public sealed class Combine64Tests : IDisposable
     public void The_process_secrets_are_odd_and_distinct()
     {
         // The real ones, as drawn at startup: saved before any test replaced them.
-        _savedSecrets.Should().HaveCount(DeepEqualsHashCode.FoldSecretCount);
+        _savedSecrets.Should().HaveCount(DeepEqualsHashCode.SecretCount);
         _savedSecrets.Should().OnlyContain(s => (s & 1) == 1, "a secret that multiplies an odd last word must not be zero");
         _savedSecrets.Should().OnlyHaveUniqueItems();
     }
@@ -139,23 +148,29 @@ public sealed class Combine64Tests : IDisposable
     [Fact]
     public void Secrets_take_part_in_every_word()
     {
+        if (IntPtr.Size != 8) return;   // xxHash32 there, over its own seed
         var words = Sequence(5, 32);
-        var secrets = Sequence(6, DeepEqualsHashCode.FoldSecretCount);
-        DeepEqualsHashCode.FoldSecrets = secrets;
+        var secrets = Sequence(6, DeepEqualsHashCode.SecretCount);
+        DeepEqualsHashCode.Secrets = secrets;
         for (var arity = 1; arity <= 32; arity++)
         {
             var input = words.Take(arity).ToArray();
             var baseline = Combine64(input);
-            // The start secret, each word's secret, and for an odd arity the multiplier of the last word.
-            for (var s = 0; s <= arity + arity % 2; s++)
+            // The start secret, then one per word and for an odd arity the multiplier of the last word, or one per half.
+#if NET5_0_OR_GREATER
+            var used = arity == 1 ? 2 : arity + arity % 2;
+#else
+            var used = 2 * arity;
+#endif
+            for (var s = 0; s <= used; s++)
             {
                 var changed = (ulong[])secrets.Clone();
                 changed[s] ^= 0x0000_0100_0000_0000UL;
-                DeepEqualsHashCode.FoldSecrets = changed;
+                DeepEqualsHashCode.Secrets = changed;
                 Combine64(input).Should().NotBe(baseline, $"secret {s} must reach the hash of {arity} words");
             }
 
-            DeepEqualsHashCode.FoldSecrets = secrets;
+            DeepEqualsHashCode.Secrets = secrets;
             Combine64(input).Should().Be(baseline);
         }
     }
@@ -163,7 +178,7 @@ public sealed class Combine64Tests : IDisposable
     [Fact]
     public void Word_order_and_word_count_change_the_hash()
     {
-        DeepEqualsHashCode.FoldSecrets = Sequence(7, DeepEqualsHashCode.FoldSecretCount);
+        DeepEqualsHashCode.Secrets = Sequence(7, DeepEqualsHashCode.SecretCount);
         DeepEqualsHashCode.Combine64(1, 2).Should().NotBe(DeepEqualsHashCode.Combine64(2, 1));
         DeepEqualsHashCode.Combine64(1, 2, 3, 4).Should().NotBe(DeepEqualsHashCode.Combine64(3, 4, 1, 2), "each pair has its own secrets");
         DeepEqualsHashCode.Combine64(1).Should().NotBe(DeepEqualsHashCode.Combine64(1, 0), "the word count takes part");
@@ -191,7 +206,7 @@ public sealed class Combine64Tests : IDisposable
     [Fact]
     public void Structured_inputs_collide_no_more_than_a_random_function_would()
     {
-        DeepEqualsHashCode.FoldSecrets = Sequence(11, DeepEqualsHashCode.FoldSecretCount);
+        DeepEqualsHashCode.Secrets = Sequence(11, DeepEqualsHashCode.SecretCount);
         const int n = 1 << 20;
         var shapes = new (string Name, Func<int, (ulong, ulong)> Words)[]
         {
@@ -224,7 +239,7 @@ public sealed class Combine64Tests : IDisposable
 
     /// <summary>
     /// Flipping any one input bit flips each output bit about half the time, from random words and from small counters
-    /// alike. A fold without the closing avalanche fails this outright (some output bits never move), which is why the
+    /// alike. A sum without the closing avalanche fails this outright (some output bits never move), which is why the
     /// avalanche is part of the definition.
     /// </summary>
     [Theory]
@@ -235,7 +250,7 @@ public sealed class Combine64Tests : IDisposable
     [InlineData(7)]
     public void Every_input_bit_reaches_every_output_bit(int arity)
     {
-        DeepEqualsHashCode.FoldSecrets = Sequence(12, DeepEqualsHashCode.FoldSecretCount);
+        DeepEqualsHashCode.Secrets = Sequence(12, DeepEqualsHashCode.SecretCount);
         const int samples = 2048;
         var overload = Overloads.Single(m => m.GetParameters().Length == arity);
         var hash = (Func<ulong[], int>)(words => arity switch
@@ -281,7 +296,7 @@ public sealed class Combine64Tests : IDisposable
     [Fact]
     public void Entry_sums_do_not_survive_swapping_values_between_keys()
     {
-        DeepEqualsHashCode.FoldSecrets = Sequence(13, DeepEqualsHashCode.FoldSecretCount);
+        DeepEqualsHashCode.Secrets = Sequence(13, DeepEqualsHashCode.SecretCount);
         static int Entry(int key, int value) => DeepEqualsHashCode.Combine64(DeepEqualsHashCode.Pack(key, value));
 
         var random = new Random(5);
@@ -311,8 +326,9 @@ public sealed class Combine64Tests : IDisposable
         // And sums of two entries over small dictionaries {a: b, c: d} do too.
         Collisions(Enumerable.Range(0, 1 << 20).Select(i => unchecked(Entry(i & 31, (i >> 10) & 31) + Entry(32 + ((i >> 5) & 31), (i >> 15) & 31)))).Should().BeLessThan(200);
     }
-#else
     /// <summary>An independent xxHash32 over 32-bit lanes, as in <see cref="HashCodeTests"/>.</summary>
+    private static int ReferenceHalves(uint seed, ulong[] words) => Reference(seed, words.SelectMany(w => new[] { unchecked((uint)w), (uint)(w >> 32) }).ToArray());
+
     private static int Reference(uint seed, uint[] inputs)
     {
         const uint p1 = 2654435761U, p2 = 2246822519U, p3 = 3266489917U, p4 = 668265263U, p5 = 374761393U;
@@ -351,21 +367,21 @@ public sealed class Combine64Tests : IDisposable
     [Theory]
     [InlineData(0u)]
     [InlineData(0x9E3779B9u)]
-    public void Combine64_is_xxHash32_over_the_halves_of_each_word(uint seed)
+    public void The_32_bit_process_form_is_xxHash32_over_the_halves_of_each_word(uint seed)
     {
         DeepEqualsHashCode.Seed = seed;
+        var overloads = typeof(DeepEqualsHashCode).GetMethods(BindingFlags.Static | BindingFlags.NonPublic).Where(m => m.Name == "CombineHalves").ToDictionary(m => m.GetParameters().Length);
+        overloads.Keys.OrderBy(n => n).Should().Equal(Enumerable.Range(1, 32));
         for (var arity = 1; arity <= 32; arity++)
         {
             for (var trial = 0; trial < 10; trial++)
             {
                 var words = Sequence((ulong)(arity * 1000 + trial), arity);
-                var halves = words.SelectMany(w => new[] { unchecked((uint)w), (uint)(w >> 32) }).ToArray();
-                Combine64(words).Should().Be(Reference(seed, halves), $"arity {arity}");
+                overloads[arity].Invoke(null, words.Cast<object>().ToArray()).Should().Be(ReferenceHalves(seed, words), $"arity {arity}");
             }
         }
 
         // So two packed 32-bit words hash exactly as the two-word Combine does.
-        DeepEqualsHashCode.Combine64(DeepEqualsHashCode.Pack(3, -4)).Should().Be(DeepEqualsHashCode.Combine(3, -4));
+        DeepEqualsHashCode.CombineHalves(DeepEqualsHashCode.Pack(3, -4)).Should().Be(DeepEqualsHashCode.Combine(3, -4));
     }
-#endif
 }

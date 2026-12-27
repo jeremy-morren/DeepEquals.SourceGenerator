@@ -20,8 +20,7 @@ namespace DeepEquals.SourceGeneration.Framework;
 /// Stateless value hashing for generated comparers. Two seeded streams: the xxHash32 stream that
 /// <c>System.HashCode</c> uses, over 32-bit element hashes, for ordered collections (<c>Combine</c>, <c>HashSpan</c>,
 /// <c>Streaming</c>, which agree with each other); and <c>Combine64</c> over 64-bit words, for the members of a value,
-/// the parts of an entry and the leaves wider than 32 bits, which is a multiply-fold in the assets for .NET 5 and
-/// later and the xxHash32 stream over the halves of each word in the netstandard assets.
+/// the parts of an entry and the leaves wider than 32 bits, whose definition follows what the process multiplies cheaply.
 /// </summary>
 public static partial class DeepEqualsHashCode
 {
@@ -89,15 +88,30 @@ public static partial class DeepEqualsHashCode
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int FinalizeEmptyZero(uint hash, int count) => count == 0 && hash == 0 ? 1 : unchecked((int)hash);
 
-    // ----- The fold stream over 64-bit words ----------------------------------------------------------------------------
+    // ----- The stream over 64-bit words ---------------------------------------------------------------------------------
     //
-    // Combine64 (generated, DeepEqualsHashCode.Combine64.g.cs) in the assets for .NET 5 and later. Each pair of words is
-    // xored with two secrets and multiplied to 128 bits; the halves of the product are xored together; the folds are
-    // summed with a start secret and the word count; XXH3's avalanche closes the hash and its low 32 bits are the result.
-    // Every word meets its own secret before any multiply, so no input cancels another without knowing the secrets, and
-    // the avalanche is what makes the sum non-linear in its terms. The known weak point of a multiply-fold: a word equal
-    // to its secret makes that multiplicand zero and its partner drops out of the product, a one in 2^64 event per pair
-    // for inputs chosen without the secrets.
+    // Combine64 (generated, DeepEqualsHashCode.Combine64.g.cs) starts from a secret and the word count, adds one term per
+    // word or pair of words, and closes with XXH3's avalanche, whose low 32 bits are the result. The terms:
+    //
+    // - A 64-bit process on .NET 5 or later, two words or more: a multiply-fold. Each pair of words is xored with two
+    //   secrets and multiplied to 128 bits, and the halves of the product are xored together. Every word meets its own
+    //   secret before any multiply, so no input cancels another without knowing the secrets. The known weak point: a word
+    //   equal to its secret makes that multiplicand zero and its partner drops out of the product, a one in 2^64 event per
+    //   pair for inputs chosen without the secrets.
+    // - A 64-bit process on an older runtime, and one word on any: a multilinear sum. Each 32-bit half is multiplied by its
+    //   own 64-bit secret. A half and not the whole word: with odd secrets, adding 2^63 to two whole words would cancel.
+    // - A 32-bit process: xxHash32 over the halves of each word (CombineHalves). A 64-bit multiply is several instructions
+    //   there, and both forms above measured two to four times slower.
+    //
+    // The avalanche is what makes the sum non-linear in its terms, which a sum of entry hashes needs: with one xor-shift
+    // and one high half in its place, two dictionaries that swap two values between two keys can hash alike.
+
+    /// <summary>Whether the process multiplies 64-bit words in one instruction. A constant to the JIT, which drops the other branch.</summary>
+    private static bool HasNative64BitMultiply
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => IntPtr.Size == 8;
+    }
 
 #if NET5_0_OR_GREATER
     /// <summary>
@@ -120,6 +134,7 @@ public static partial class DeepEqualsHashCode
             return high ^ low;
         }
     }
+#endif
 
     /// <summary>XXH3's avalanche: every input bit reaches every output bit.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -134,33 +149,31 @@ public static partial class DeepEqualsHashCode
         }
     }
 
-    /// <summary>Random secrets from the operating system's generator; odd, so one that multiplies an odd last word is never zero.</summary>
-    private static void FillFoldSecrets(Span<ulong> secrets)
+    /// <summary>Random secrets from the operating system's generator; odd, so one that multiplies a word is never zero.</summary>
+    private static ulong[] RandomSecrets()
     {
-        RandomNumberGenerator.Fill(System.Runtime.InteropServices.MemoryMarshal.AsBytes(secrets));
+        var bytes = new byte[SecretCount * sizeof(ulong)];
+        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+        var secrets = new ulong[SecretCount];
         for (var i = 0; i < secrets.Length; i++)
-            secrets[i] |= 1;
+            secrets[i] = BitConverter.ToUInt64(bytes, i * sizeof(ulong)) | 1;
+
+        return secrets;
     }
 
-    /// <summary>The per-process secrets of the fold stream. Settable from the test assembly only, so hash tests are deterministic.</summary>
-    internal static ulong[] FoldSecrets
+    /// <summary>The per-process secrets of the 64-bit stream. Settable from the test assembly only, so hash tests are deterministic.</summary>
+    internal static ulong[] Secrets
     {
-        get
-        {
-            var secrets = new ulong[FoldSecretCount];
-            LoadFoldSecrets(secrets);
-            return secrets;
-        }
+        get => LoadSecrets();
         set
         {
-            if (value.Length != FoldSecretCount)
-                throw new ArgumentException("The fold stream takes exactly " + FoldSecretCount + " secrets.", nameof(value));
+            if (value.Length != SecretCount)
+                throw new ArgumentException("The 64-bit stream takes exactly " + SecretCount + " secrets.", nameof(value));
 
-            s_f0 = value[0];
-            StoreFoldSecrets(value);
+            s_k0 = value[0];
+            StoreSecrets(value);
         }
     }
-#endif
 
     /// <summary>Two 32-bit words of a stream as one 64-bit word, the first in the low half.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -209,7 +222,7 @@ public static partial class DeepEqualsHashCode
     /// <see cref="string.GetHashCode()"/> down to the Marvin loop, and a method that ends up holding two such loops,
     /// from one stream or from hash cores inlined into each other, runs them at about one and a half times the cost of
     /// two calls: two 12-character strings hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20
-    /// on a Neoverse N2 (docs/Performance.md 1.13). Which methods end up with two depends on what the JIT inlines on
+    /// on a Neoverse N2 (docs/Performance.md 1.13 on the performance branch). Which methods end up with two depends on what the JIT inlines on
     /// profile, so the call is unconditional; it costs about a nanosecond per string. .NET 8 and .NET 11 do not show
     /// the effect, and an asset built for .NET 11 leaves the choice to the JIT.
     /// </remarks>

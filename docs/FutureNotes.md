@@ -172,8 +172,17 @@ decimal reads still stalled, because the JIT copied the decimal with one 16-byte
 do not forward.
 
 **Decision.** Removed: a few nanoseconds on numeric-heavy types did not pay for a second code path through every hash
-core. Do not revisit without a workload dominated by 64-bit fields. Vectorizing the xxHash32 lanes was not attempted:
-the four scalar lanes already overlap in the CPU, and the 32-bit vector multiply is slow on Intel.
+core.
+
+**Later (December 2026): 64-bit words did pay, with another algorithm.** What lost here was xxHash64, whose rounds are
+serial and cost three multiplies. `Combine64` spends one widening multiply per two words, each independent of the others,
+behind a single avalanche ([Implementation](Implementation.md#8-hash-runtime), hash runtime), and replaced the xxHash32
+member stream in 64-bit processes: Order, the `OrderLine` list and `Point3` went from 1.4, 1.4 and 2.3 times the
+hand-written hash to 1.0, 1.0 and 0.6 on .NET 10. xxHash64 was measured again beside it and still loses. Three things decide
+the form, all measured: a process without a 64-bit multiply instruction keeps xxHash32 (a 32-bit .NET 10 process ran the
+fold two to four times slower); .NET Framework has the 64-bit multiply but not the widening one, so it sums 32-bit halves
+times 64-bit secrets; and that sum needs a full avalanche before it can be an entry hash. Vectorizing the xxHash32 lanes
+was measured as well and is slower at every length. The whole record is `docs/Performance.md` on the `performance` branch.
 
 ### 2.2 Equality against a record's own `Equals`
 
