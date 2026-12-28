@@ -16,6 +16,12 @@
 
         <!-- The runtime pack's own dotnet.wasm: relinking it needs the WASI SDK and proves nothing about this package. -->
         <WasmBuildNative>false</WasmBuildNative>
+
+        <!--
+            .NET 11's workload manifest imports the WASI targets only when this is set, and only the .NET 10 workload sets
+            it. Without them the publish succeeds and leaves no bundle to run.
+        -->
+        <WasiNativeWorkload10>true</WasiNativeWorkload10>
     </PropertyGroup>
 
     <ItemGroup>
