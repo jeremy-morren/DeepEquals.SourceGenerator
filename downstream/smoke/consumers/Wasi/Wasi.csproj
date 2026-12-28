@@ -1,0 +1,27 @@
+<!--
+    The shared assertions as a WASI console application, which the smoke tests publish and run under wasmtime.
+    Needs the wasi-experimental workload, so it is not a project of the downstream solution, which must open without it.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <RuntimeIdentifier>wasi-wasm</RuntimeIdentifier>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>DeepEquals.Smoke</RootNamespace>
+        <LangVersion>latest</LangVersion>
+        <SelfContained>true</SelfContained>
+        <PublishTrimmed>true</PublishTrimmed>
+        <WasmGenerateAppBundle>true</WasmGenerateAppBundle>
+
+        <!-- The runtime pack's own dotnet.wasm: relinking it needs the WASI SDK and proves nothing about this package. -->
+        <WasmBuildNative>false</WasmBuildNative>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="../Consumer/Program.cs" Link="Program.cs" />
+    </ItemGroup>
+
+    <Import Project="../../../models/Models.props" />
+
+</Project>

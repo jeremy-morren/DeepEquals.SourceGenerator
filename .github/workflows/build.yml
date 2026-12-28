@@ -81,11 +81,11 @@ jobs:
         run: ./downstream/smoke/Smoke.Tests/bin/Release/net10.0/playwright.ps1 install chromium
         shell: pwsh
 
-      # Mono is Linux's job; everything else runs here, where net472 runs on .NET Framework.
+      # Mono and WASI are Linux's job; everything else runs here, where net472 runs on .NET Framework.
       - name: Smoke (clean consumers, trimming boundary and Blazor WebAssembly)
         run: >-
           dotnet test downstream/smoke/Smoke.Tests -c Release --no-build
-          --filter "Category!=Mono"
+          --filter "Category!=Mono&Category!=Wasi"
           --logger trx
           --results-directory "${{ env.results }}"
 
@@ -135,7 +135,7 @@ jobs:
           name: package
           path: artifacts/package/release/*.nupkg
 
-  # The netstandard2.0 asset under Mono, and Blazor WebAssembly under a headless browser. 
+  # The netstandard2.0 asset under Mono, Blazor WebAssembly under a headless browser, and WASI under wasmtime.
   # Linux, because that is where anyone runs Mono, and because a second platform is worth having for the rest of the smoke suite too.
   smoke-linux:
     name: Smoke on Linux
@@ -162,6 +162,20 @@ jobs:
           fi
           mono --version | head -1
 
+      # .NET marks WASI experimental; the workload supplies its build targets and the runtime pack does the rest.
+      - name: Install wasmtime and the WASI workload
+        env:
+          WASMTIME: wasmtime-v52.0.1-x86_64-linux
+          WASMTIME_SHA256: d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasmtime.tar.xz" \
+            "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/$WASMTIME.tar.xz"
+          echo "$WASMTIME_SHA256  $RUNNER_TEMP/wasmtime.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/wasmtime.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$WASMTIME" >> "$GITHUB_PATH"
+          dotnet workload install wasi-experimental
+
       - name: Pack (the analyzer and the runtime library)
         run: dotnet pack DeepEquals.SourceGenerator.slnx -c Release
 
@@ -178,10 +192,11 @@ jobs:
         run: ./downstream/smoke/Smoke.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
         shell: pwsh
 
-      - name: Smoke (clean consumers, trimming boundary, Mono and Blazor WebAssembly)
-        # The Mono test skips when mono is absent; here its absence is a failure, not a skip.
+      - name: Smoke (clean consumers, trimming boundary, Mono, Blazor WebAssembly and WASI)
+        # The Mono and WASI tests skip when their tools are absent; here that is a failure, not a skip.
         env:
           SMOKE_REQUIRE_MONO: '1'
+          SMOKE_REQUIRE_WASI: '1'
         run: dotnet test downstream/smoke/Smoke.Tests -c Release --no-build
 
   # A draft release is prepared for every green push, and replaced until someone publishes it.

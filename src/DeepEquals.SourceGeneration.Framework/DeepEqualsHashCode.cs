@@ -39,18 +39,43 @@ public static partial class DeepEqualsHashCode
         set => s_seed = value;
     }
 
-    /// <summary>Eight bytes from the operating system's cryptographic generator: every per-process hash seed starts here.</summary>
-    internal static ulong RandomSeed()
+    /// <summary>One random word: every per-process hash seed starts here.</summary>
+    internal static ulong RandomSeed() => RandomWords(1)[0];
+
+    /// <summary>
+    /// Random words from the operating system's cryptographic generator. Where the runtime has none (WASI before .NET 12),
+    /// they come from <see cref="Guid.NewGuid"/>, which reads the source that seeds the runtime's own string hash there.
+    /// </summary>
+    private static ulong[] RandomWords(int count)
     {
-#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP
-        Span<byte> bytes = stackalloc byte[8];
-        RandomNumberGenerator.Fill(bytes);
-        return BitConverter.ToUInt64(bytes);
-#else
-        var bytes = new byte[8];
-        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
-        return BitConverter.ToUInt64(bytes, 0);
-#endif
+        var words = new ulong[count];
+        var bytes = new byte[count * sizeof(ulong)];
+        try
+        {
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            for (var i = 0; i < words.Length; i++)
+                words[i] = GuidWord();
+
+            return words;
+        }
+
+        for (var i = 0; i < words.Length; i++)
+            words[i] = BitConverter.ToUInt64(bytes, i * sizeof(ulong));
+
+        return words;
+    }
+
+    /// <summary>
+    /// The two halves of a new <see cref="Guid"/>, one xor the other: the six bits that mark its version and variant are
+    /// fixed, and each lines up with a random bit of the other half.
+    /// </summary>
+    internal static ulong GuidWord()
+    {
+        var bytes = Guid.NewGuid().ToByteArray();
+        return BitConverter.ToUInt64(bytes, 0) ^ BitConverter.ToUInt64(bytes, sizeof(ulong));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -147,14 +172,12 @@ public static partial class DeepEqualsHashCode
         }
     }
 
-    /// <summary>Random secrets from the operating system's generator; odd, so one that multiplies a word is never zero.</summary>
+    /// <summary>The secrets of the 64-bit stream; odd, so one that multiplies a word is never zero.</summary>
     private static ulong[] RandomSecrets()
     {
-        var bytes = new byte[SecretCount * sizeof(ulong)];
-        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
-        var secrets = new ulong[SecretCount];
+        var secrets = RandomWords(SecretCount);
         for (var i = 0; i < secrets.Length; i++)
-            secrets[i] = BitConverter.ToUInt64(bytes, i * sizeof(ulong)) | 1;
+            secrets[i] |= 1;
 
         return secrets;
     }

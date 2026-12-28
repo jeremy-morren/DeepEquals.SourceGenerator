@@ -29,6 +29,7 @@
     </Folder>
     <Folder Name="/smoke/consumers/">
         <File Path="smoke/consumers/Directory.Build.props" />
+        <File Path="smoke/consumers/Wasi/Wasi.csproj" />
         <Project Path="smoke/consumers/BlazorWasm/BlazorWasm.csproj" />
         <Project Path="smoke/consumers/Consumer/Consumer.csproj" />
         <Project Path="smoke/consumers/Trimming.Safe/Trimming.Safe.csproj" />

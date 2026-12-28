@@ -115,7 +115,11 @@ public static class Dotnet
     }
 
     /// <summary>Runs an executable the SDK produced, and returns what it printed.</summary>
-    public static CommandResult RunExecutable(ITestOutputHelper output, string path, IDictionary<string, string>? environment = null, params string[] arguments)
+    public static CommandResult RunExecutable(ITestOutputHelper output, string path, IDictionary<string, string>? environment = null, params string[] arguments) =>
+        RunExecutable(output, path, Path.GetDirectoryName(path)!, arguments, environment);
+
+    /// <summary>Runs an executable in the given directory, and returns what it printed.</summary>
+    public static CommandResult RunExecutable(ITestOutputHelper output, string path, string workingDirectory, string[] arguments, IDictionary<string, string>? environment = null)
     {
         if (!File.Exists(path)) 
             throw new FileNotFoundException($"the consumer did not produce {path}", path);
@@ -123,7 +127,7 @@ public static class Dotnet
         ProcessStartInfo start = new()
         {
             FileName = path,
-            WorkingDirectory = Path.GetDirectoryName(path),
+            WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,

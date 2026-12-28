@@ -384,4 +384,19 @@ public sealed class Combine64Tests : IDisposable
         // So two packed 32-bit words hash exactly as the two-word Combine does.
         DeepEqualsHashCode.CombineHalves(DeepEqualsHashCode.Pack(3, -4)).Should().Be(DeepEqualsHashCode.Combine(3, -4));
     }
+    [Fact]
+    public void A_seed_word_from_a_guid_has_no_fixed_bit()
+    {
+        // The version and the variant of a GUID are six fixed bits; they must not reach the word.
+        ulong everSet = 0, alwaysSet = ulong.MaxValue;
+        for (var i = 0; i < 256; i++)
+        {
+            var word = DeepEqualsHashCode.GuidWord();
+            everSet |= word;
+            alwaysSet &= word;
+        }
+
+        everSet.Should().Be(ulong.MaxValue);
+        alwaysSet.Should().Be(0);
+    }
 }
