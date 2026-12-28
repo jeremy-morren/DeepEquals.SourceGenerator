@@ -1,6 +1,6 @@
 name: Publish
 
-# build.yml drafts a release for every green push to main; publishing that draft is the release
+# ci.yml drafts a release for every green push to main; publishing that draft is the release
 # decision, and this pushes the packages it carries to NuGet and to GitHub Packages.
 on:
   release:

@@ -1,5 +1,9 @@
 # DeepEquals.SourceGenerator
 
+[![CI](https://github.com/jeremy-morren/DeepEquals.SourceGenerator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jeremy-morren/DeepEquals.SourceGenerator/actions/workflows/ci.yml)
+[![Publish](https://github.com/jeremy-morren/DeepEquals.SourceGenerator/actions/workflows/publish.yml/badge.svg)](https://github.com/jeremy-morren/DeepEquals.SourceGenerator/actions/workflows/publish.yml)
+[![NuGet downloads](https://img.shields.io/nuget/dt/DeepEquals.SourceGenerator)](https://www.nuget.org/packages/DeepEquals.SourceGenerator)
+
 A Roslyn source generator that emits deep, by-value `IEqualityComparer<T>` implementations for a closed set of types:
 cycle-safe, comparing instance storage rather than property getters, and avoiding steady-state allocations wherever the runtime allows.
 

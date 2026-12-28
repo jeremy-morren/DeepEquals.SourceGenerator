@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+      # For the test results check run, and the comments on a pull request.
+      checks: write
+      pull-requests: write
+
+  # A draft release is prepared for every green push, and replaced until someone publishes it.
+  # Publishing one triggers publish.yml, which pushes the packages to NuGet and GitHub Packages.
+  release-draft:
+    name: Release draft
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the package
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package
+
+      # The packages are the only thing that knows the version: version.props feeds it through MSBuild,
+      # and a stable build clears the suffix, so the file names are the one authority worth trusting.
+      # Both must agree, or the release would carry an analyzer and a runtime library from different builds.
+      - name: Read the version from the packages
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          version=
+          for id in DeepEquals.SourceGenerator DeepEquals.SourceGeneration.Framework; do
+            matches=()
+            for nupkg in package/"$id".*.nupkg; do
+              # The framework id is not a prefix of the analyzer's, but be explicit: what follows the
+              # id must be the version separator and a digit.
+              rest=$(basename "$nupkg" .nupkg)
+              rest=${rest#"$id".}
+              case "$rest" in [0-9]*) matches+=("$nupkg") ;; esac
+            done
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "Expected exactly one $id package, found ${#matches[@]}:" >&2
+              for match in "${matches[@]}"; do echo "  $match" >&2; done
+              exit 1
+            fi
+            found=$(basename "${matches[0]}" .nupkg)
+            found=v${found#"$id".}
+            if [ -n "$version" ] && [ "$version" != "$found" ]; then
+              echo "Packages disagree on the version: $version and $found" >&2
+              exit 1
+            fi
+            version=$found
+          done
+          echo "Package version: $version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Look for an existing release
+        id: existing
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then
+            echo "Release $VERSION exists (draft: $draft)"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release $VERSION yet"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip a published version
+        if: steps.existing.outputs.exists == 'true' && steps.existing.outputs.draft == 'false'
+        run: |
+          echo "### Release draft skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$VERSION\` is already published. Bump \`VersionPrefix\` in \`version.props\` to draft the next one." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Replace the existing draft
+        if: steps.existing.outputs.draft == 'true'
+        run: gh release delete "$VERSION" --yes
+
+      - name: Create the draft release
+        if: steps.existing.outputs.draft == 'true' || steps.existing.outputs.exists == 'false'
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" \
+            --draft \
+            --title "$VERSION" \
+            --generate-notes \
+            --target "${{ github.sha }}" \
+            package/*.nupkg
+          url=$(gh release view "$VERSION" --json url --jq .url)
+          echo "### Release draft ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "[$VERSION]($url) is drafted from \`${{ github.sha }}\`. Publishing it pushes the packages to NuGet and GitHub Packages." >> "$GITHUB_STEP_SUMMARY"
