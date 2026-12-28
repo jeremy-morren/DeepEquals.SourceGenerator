@@ -10,8 +10,8 @@ cycle-safe, comparing instance storage rather than property getters, and avoidin
 ## Quickstart
 
 ```xml
-<PackageReference Include="DeepEquals.SourceGenerator" Version="1.0.1" PrivateAssets="all" />
-<PackageReference Include="DeepEquals.SourceGeneration.Framework" Version="1.0.1" />
+<PackageReference Include="DeepEquals.SourceGenerator" Version="1.0.2" PrivateAssets="all" />
+<PackageReference Include="DeepEquals.SourceGeneration.Framework" Version="1.0.2" />
 ```
 
 ```csharp
