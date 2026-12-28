@@ -331,7 +331,8 @@ ARM64 constants from memory (32% on a hash with ten constants, but upstream trie
 `SequenceEqual` (real, and needs the unrolling moved to an earlier phase); a faster mixer for `System.HashCode` (the
 multilinear sum takes 0.5 to 0.7 of the time in 64-bit processes and changes every hash value).
 
-The harness that builds a JIT and compares two of them is described in record 4.2; the repros are on branch `jit-lab`.
+The harness that builds a JIT and compares two of them is described in record 4.2. `downstream/tools/DeepEquals.JitLab`
+drives the generated comparers under such a JIT, untimed: `check` for correctness, `spin` for listings at the final tier.
 
 ## 7. Measuring
 

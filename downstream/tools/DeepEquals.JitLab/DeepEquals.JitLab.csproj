@@ -1,0 +1,25 @@
+<!--
+    Drives the shared scenarios through the generated comparers and the built-in equality with no benchmark harness,
+    for work on the JIT: a correctness run on a patched runtime, and a process whose listings show the generated
+    methods at full optimization or at their final tier. Nothing here is timed; the benchmarks do that.
+
+    Restores the packages from the local feed like the benchmarks, so it runs after `dotnet pack`. Program.cs has the
+    commands. The listing of one method up to its final tier, in PowerShell from this folder after a Release build:
+
+        $env:DOTNET_JitDisasm = 'Equals_Money'; $env:DOTNET_JitStdOutFile = 'money.asm'
+        bin/Release/net11.0/DeepEquals.JitLab spin 40 -filter Money
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <RootNamespace>DeepEquals.JitLab</RootNamespace>
+        <!-- So that a build runs on a later runtime, which is where a patched JIT lives. -->
+        <RollForward>LatestMajor</RollForward>
+    </PropertyGroup>
+
+    <Import Project="../../models/Models.props" />
+
+</Project>

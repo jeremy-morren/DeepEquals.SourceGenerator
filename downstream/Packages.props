@@ -1,7 +1,7 @@
 <!--
     The documented setup, for every project here that consumes the packed packages: the analyzer private to the
-    project, the runtime library flowing normally. Imported by the smoke consumers and by the benchmarks; the smoke
-    test driver itself does not consume the packages and does not import this.
+    project, the runtime library flowing normally. Imported by the smoke consumers, the benchmarks and the tools;
+    the smoke test driver itself does not consume the packages and does not import this.
 -->
 <Project>
 

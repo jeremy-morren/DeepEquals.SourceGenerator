@@ -1,6 +1,6 @@
 <!--
     Everything that consumes the packed packages the way an outside project would: 
-    the smoke consumers, the  driver that builds and runs them, and the benchmarks. 
+    the smoke consumers, the driver that builds and runs them, the benchmarks and the JIT lab tool.
     
     Separate from DeepEquals.SourceGenerator.slnx to consume the dependencies as a package
     from artifacts/package/release
@@ -39,5 +39,9 @@
         <File Path="benchmarks/Directory.Build.props" />
         <Project Path="benchmarks/DeepEquals.Benchmarks/DeepEquals.Benchmarks.csproj" />
         <Project Path="benchmarks/DeepEquals.Generator.Benchmarks/DeepEquals.Generator.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tools/">
+        <File Path="tools/Directory.Build.props" />
+        <Project Path="tools/DeepEquals.JitLab/DeepEquals.JitLab.csproj" />
     </Folder>
 </Solution>
