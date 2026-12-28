@@ -38,8 +38,8 @@ jobs:
           for id in DeepEquals.SourceGeneration.Framework DeepEquals.SourceGenerator; do
             matches=()
             for nupkg in package/"$id".*.nupkg; do
-              # The framework id is not a prefix of the analyzer's, but be explicit: what follows the
-              # id must be the version separator and a digit.
+              # The framework id is not a prefix of the analyzer's, but be explicit:
+              # what follows the id must be the version separator and a digit.
               rest=$(basename "$nupkg" .nupkg)
               rest=${rest#"$id".}
               case "$rest" in [0-9]*) matches+=("$nupkg") ;; esac
@@ -90,7 +90,6 @@ jobs:
               --skip-duplicate
           done
 
-      # A second home for the same files. NuGet comes first: it is where consumers look, and this must not hold it up.
       - name: Push to GitHub Packages
         env:
           FRAMEWORK: ${{ steps.packages.outputs.framework }}
