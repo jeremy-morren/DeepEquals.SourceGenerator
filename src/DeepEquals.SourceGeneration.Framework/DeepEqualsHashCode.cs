@@ -243,8 +243,8 @@ public static partial class DeepEqualsHashCode
     /// <see cref="string.GetHashCode()"/> down to the Marvin loop, and a method that ends up holding two such loops,
     /// from one stream or from hash cores inlined into each other, runs them at about one and a half times the cost of
     /// two calls: two 12-character strings hash in 52 ns inlined and 35 ns called on a Skylake-SP core and 35 against 20
-    /// on a Neoverse N2 (docs/Performance.md 1.13 on the performance branch). Which methods end up with two depends on what the JIT inlines on
-    /// profile, so the call is unconditional; it costs about a nanosecond per string. .NET 8 and .NET 11 do not show
+    /// on a Neoverse N2 (FutureNotes 3.1). Which methods end up with two depends on what the JIT inlines on profile, so
+    /// the call is unconditional; it costs about a nanosecond per string. .NET 8 and .NET 11 do not show
     /// the effect, and neither the netstandard assets, which .NET 10 never resolves, nor the .NET 11 asset has the call.
     /// </remarks>
 #if NET5_0_OR_GREATER && !NET11_0_OR_GREATER

@@ -2,7 +2,7 @@
 // Source code is available at https://github.com/jeremy-morren/DeepEquals.SourceGenerator
 // Use of this source code is governed by the MIT License as found in the LICENSE.txt file
 
-// Cycle handling, fingerprint, hashing and bit-block benchmarks (results in docs/FutureNotes.md): each class names what
+// Cycle handling, fingerprint, hashing and bit-block benchmarks (findings in docs/FutureNotes.md): each class names what
 // it is meant to expose. They share the in-process configuration, so every target framework hosts its own run, and the
 // downstream models, so the data is the data the smoke checks assert on.
 

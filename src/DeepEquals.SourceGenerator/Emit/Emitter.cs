@@ -2041,7 +2041,7 @@ internal sealed class Emitter
     /// <c>MaxSwitchCases</c> one lookup in a prebuilt map (<see cref="UseSwitch"/>), with the cases most likely behind
     /// the static type tested ahead of the map (<see cref="Chained"/>): the leaves that dominate real payloads, then the
     /// closure's own types, up to <c>MaxSwitchCases</c> of them. A test costs 0.3 ns on .NET 10 and 1.5 ns on .NET 8
-    /// against a map lookup of 4 and 22 (FutureNotes 2.7), so the chain wins for a dozen cases, and a user type behind
+    /// against a map lookup of 4 and 22, so the chain wins for a dozen cases, and a user type behind
     /// <c>object</c> is likelier than a cold BCL leaf. Last, for runtime types the closure does not know, the first
     /// assignable case a side matches decides.
     /// </summary>
@@ -2109,7 +2109,7 @@ internal sealed class Emitter
     /// <summary>
     /// A value whose runtime type is exactly the case, as that type: a leaf by cast, since its rule takes the value; a
     /// struct unboxed in place; a class or tuple viewed without a check. Unboxing a wide leaf in place instead was
-    /// measured and dropped (FutureNotes 2.7): no gain, and a Tier0 frame slot per reference in the dispatch core.
+    /// measured and dropped (FutureNotes 3.4): no gain, and a Tier0 frame slot per reference in the dispatch core.
     /// </summary>
     private static string ExactOperand(TypeModel target, string value) =>
         target.Kind == TypeKind.Leaf ? $"(({target.GlobalName}){value})"
@@ -2147,7 +2147,7 @@ internal sealed class Emitter
 
     /// <summary>
     /// Whether a dispatch map is keyed by type handle rather than Type: on .NET 8 and later,
-    /// where the lookup measured 4 to 12 ns faster (FutureNotes 2.7).
+    /// where the lookup measured 4 to 12 ns faster (FutureNotes 3.4).
     /// On .NET Framework <c>IntPtr</c> has no <c>IEquatable</c>, so the default comparer boxes,
     /// and <c>TypeHandle.Value</c> is a 3.6 ns call: the handle map measured 12.6 ns against 9.6 by Type.
     /// </summary>

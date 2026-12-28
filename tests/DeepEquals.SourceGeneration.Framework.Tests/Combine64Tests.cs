@@ -290,7 +290,7 @@ public sealed class Combine64Tests : IDisposable
 
     /// <summary>
     /// An unordered collection sums its entry hashes, so an entry hash must not be linear in its parts: two
-    /// dictionaries that swap two values between two keys must not sum alike (FutureNotes 2.7). The entry hash is
+    /// dictionaries that swap two values between two keys must not sum alike (FutureNotes 4). The entry hash is
     /// <c>Combine64(Pack(key, value))</c>.
     /// </summary>
     [Fact]
