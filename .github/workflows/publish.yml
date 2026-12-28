@@ -1,7 +1,7 @@
 name: Publish
 
 # build.yml drafts a release for every green push to main; publishing that draft is the release
-# decision, and this pushes the package it carries to NuGet.
+# decision, and this pushes the packages it carries to NuGet and to GitHub Packages.
 on:
   release:
     types: [published]
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   publish:
-    name: Push to NuGet
+    name: Push the packages
     runs-on: ubuntu-latest
     environment:
       name: NuGet
@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      packages: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -86,5 +87,19 @@ jobs:
             dotnet nuget push "$package" \
               --source https://api.nuget.org/v3/index.json \
               --api-key "$NUGET_API_KEY" \
+              --skip-duplicate
+          done
+
+      # A second home for the same files. NuGet comes first: it is where consumers look, and this must not hold it up.
+      - name: Push to GitHub Packages
+        env:
+          FRAMEWORK: ${{ steps.packages.outputs.framework }}
+          ANALYZER: ${{ steps.packages.outputs.analyzer }}
+        run: |
+          set -euo pipefail
+          for package in "$FRAMEWORK" "$ANALYZER"; do
+            dotnet nuget push "$package" \
+              --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" \
+              --api-key "$GH_TOKEN" \
               --skip-duplicate
           done
